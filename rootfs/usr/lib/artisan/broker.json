@@ -1,0 +1,7 @@
+{
+  "policy": {
+    "allowed_repositories": ["host18.example.internal/artisan/os"]
+  },
+  "allowed_users": ["artisan-os-agent"],
+  "timeout": "30m"
+}

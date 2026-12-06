@@ -1,0 +1,17 @@
+[Unit]
+Description=Artisan native operator namespace supervisor
+Documentation=https://gitlab.com/developerprince/developerprince-podman-hive/-/blob/main/docs/adr/0007-native-execution-boundary.md
+After=network-online.target podraft-daemon.service
+ConditionPathExists=/usr/libexec/artisan/operator-supervisor
+
+# Installed disabled; enabled only on nodes enrolled with the "operator"
+# role. The supervisor binary ships with the Hive native execution engine
+# (ANEE) RPM, not with the OS image itself.
+[Service]
+Type=notify
+ExecStart=/usr/libexec/artisan/operator-supervisor
+Restart=on-failure
+Delegate=yes
+
+[Install]
+WantedBy=multi-user.target

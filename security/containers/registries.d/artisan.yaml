@@ -1,0 +1,4 @@
+# Sigstore signatures are stored as OCI artifacts next to the image.
+docker:
+  host18.example.internal/artisan:
+    use-sigstore-attachments: true

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Shared helpers for the build wrappers. Every wrapper reads pinned inputs
+# from manifests/base.env and refuses placeholders or floating tags.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="${OUT:-$ROOT/build}"
+mkdir -p "$OUT"
+
+# shellcheck source=/dev/null
+source "$ROOT/manifests/base.env"
+OS_VERSION="${OS_VERSION:-$(cat "$ROOT/VERSION")}"
+SOURCE_REVISION="${SOURCE_REVISION:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)}"
+BUILD_TIME="${BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+
+die() { echo "error: $*" >&2; exit 1; }
+log() { echo "==> $*" >&2; }
+
+# require_pinned NAME: the variable must be set and digest-pinned.
+require_pinned() {
+  local name="$1" value="${!1:-}"
+  [[ -n "$value" ]] || die "$name is not set in manifests/base.env (gate G0 is open; see docs/adr/0001)"
+  [[ "$value" == *@sha256:* ]] || die "$name=$value is not pinned by digest"
+}
+
+require_tool() { command -v "$1" >/dev/null 2>&1 || die "$1 is required"; }
+
+# candidate_ref prints the digest-pinned reference of the built candidate.
+candidate_ref() {
+  [[ -s "$OUT/image.digest" ]] || die "no candidate built yet (run make os-image)"
+  echo "${RELEASE_REPOSITORY}@$(cat "$OUT/image.digest")"
+}

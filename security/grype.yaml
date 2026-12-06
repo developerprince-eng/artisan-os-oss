@@ -1,0 +1,7 @@
+# Vulnerability gate. Exceptions need an ID, a justification and an expiry;
+# expired exceptions fail the build again.
+fail-on-severity: high
+ignore: []
+#  - vulnerability: CVE-2026-00000
+#    reason: "not reachable: package not used at runtime"   # justification
+#    expires: 2027-01-31                                    # review date

@@ -1,0 +1,34 @@
+# Runtime packages installed into the image (blueprint §4.1). Names are
+# Rocky Linux 10 package names; confirm them against the pinned repositories
+# at G0. Build-only tools (buildah, skopeo, image-builder) are not shipped.
+
+# Container runtime (rootless by default)
+podman
+crun
+conmon
+netavark
+aardvark-dns
+passt
+shadow-utils-subid
+fuse-overlayfs
+container-selinux
+
+# Networking
+NetworkManager
+firewalld
+nftables
+wireguard-tools
+chrony
+
+# Storage and host utilities
+lvm2
+xfsprogs
+cryptsetup
+policycoreutils-python-utils
+audit
+
+# Optional remote access; disabled unless the role or policy enables it
+openssh-server
+
+# Control-plane consensus (enabled only on control-plane/combined roles)
+etcd

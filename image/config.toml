@@ -1,0 +1,15 @@
+# image-builder customizations for disk images built from the bootc
+# candidate. Keep this minimal: the OS content comes from the image itself.
+# No users, passwords, keys or enrollment tokens here: they are supplied
+# per machine at provisioning time (cloud-init / installer kickstart).
+
+[customizations.kernel]
+append = "console=tty0 console=ttyS0,115200n8"
+
+[[customizations.filesystem]]
+mountpoint = "/"
+minsize = "20 GiB"
+
+[[customizations.filesystem]]
+mountpoint = "/var"
+minsize = "30 GiB"

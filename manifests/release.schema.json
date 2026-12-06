@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://artisan.io/schemas/os-release-v1alpha1.json",
+  "title": "Artisan OS release metadata",
+  "type": "object",
+  "required": ["api_version", "os_version", "rocky_version", "architecture", "image", "min_protocol", "max_protocol", "rollback_safe", "created_at"],
+  "properties": {
+    "api_version": { "const": "os.artisan.io/v1alpha1" },
+    "os_version": { "type": "string", "pattern": "^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$" },
+    "rocky_version": { "type": "string" },
+    "architecture": { "enum": ["x86_64", "aarch64"] },
+    "image": { "type": "string", "pattern": "^[a-z0-9.:-]+(/[a-z0-9._-]+)+@sha256:[a-f0-9]{64}$" },
+    "kernel_version": { "type": "string" },
+    "podman_version": { "type": "string" },
+    "min_protocol": { "type": "integer", "minimum": 1 },
+    "max_protocol": { "type": "integer", "minimum": 1 },
+    "upgrade_from": { "type": "array", "items": { "type": "string" } },
+    "rollback_safe": { "type": "boolean" },
+    "signing_identity": { "type": "string" },
+    "sbom_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" },
+    "min_firmware": { "type": "string" },
+    "channel": { "enum": ["dev", "candidate", "canary", "stable"] },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "file", "sha256", "source_digest"],
+        "properties": {
+          "type": { "enum": ["qcow2", "iso", "raw"] },
+          "file": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "source_digest": { "type": "string", "pattern": "^sha256:[a-f0-9]{64}$" }
+        }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" }
+  }
+}

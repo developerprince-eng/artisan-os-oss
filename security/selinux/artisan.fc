@@ -1,0 +1,8 @@
+# File contexts for the planned artisan policy module (Phase 6).
+/usr/bin/artisan-host-broker      --  gen_context(system_u:object_r:artisan_broker_exec_t,s0)
+/usr/bin/artisan-os-agent         --  gen_context(system_u:object_r:artisan_agent_exec_t,s0)
+/usr/bin/artisan-bootstrap        --  gen_context(system_u:object_r:artisan_bootstrap_exec_t,s0)
+/var/lib/artisan(/.*)?                gen_context(system_u:object_r:artisan_var_lib_t,s0)
+/var/lib/artisan/identity(/.*)?       gen_context(system_u:object_r:artisan_identity_t,s0)
+/var/lib/artisan/credentials(/.*)?    gen_context(system_u:object_r:artisan_credentials_t,s0)
+/run/artisan(/.*)?                    gen_context(system_u:object_r:artisan_var_run_t,s0)

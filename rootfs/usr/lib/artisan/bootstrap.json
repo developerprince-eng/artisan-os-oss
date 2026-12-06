@@ -1,0 +1,10 @@
+{
+  "hive_url": "",
+  "token_file": "/etc/artisan/enrollment.token",
+  "state_dir": "/var/lib/artisan",
+  "node_env": "/etc/artisan/node.env",
+  "min_free_bytes": 2147483648,
+  "require_selinux": true,
+  "check_cpu": true,
+  "not_before": "@BUILD_TIME@"
+}

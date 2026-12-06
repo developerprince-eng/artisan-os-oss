@@ -1,0 +1,78 @@
+# Artisan OS pipeline (blueprint §4.2 / §8). Image stages need a runner with
+# rootful Podman (tag: podman) and the KVM suite one with /dev/kvm (tag: kvm).
+# Signing credentials are only exposed to protected refs.
+stages: [test, package, image, evidence, disk, vm-test, release]
+
+variables:
+  GO_IMAGE: docker.io/library/golang:1.24
+  OUT: $CI_PROJECT_DIR/build
+
+go-test:
+  stage: test
+  image: $GO_IMAGE
+  script:
+    - go vet ./...
+    - GOOS=linux go vet ./...
+    - go test -race -coverprofile=coverage.out ./...
+    - go tool cover -func=coverage.out | tail -n1
+  coverage: '/total:\s+\(statements\)\s+(\d+\.\d+)%/'
+
+shellcheck:
+  stage: test
+  image: docker.io/koalaman/shellcheck-alpine:stable
+  script: [shellcheck scripts/*.sh tests/kvm/*.sh]
+
+rpm:
+  stage: package
+  image: quay.io/rockylinux/rockylinux:10
+  before_script: [dnf -y install rpm-build rpm-sign golang git systemd-rpm-macros]
+  script: [make rpm]
+  artifacts: { paths: [build/rpms/] }
+
+os-image:
+  stage: image
+  tags: [podman]
+  needs: [rpm]
+  script: [make os-image]
+  artifacts: { paths: [build/image.digest, build/base-provenance.json] }
+
+evidence:
+  stage: evidence
+  tags: [podman]
+  needs: [os-image]
+  script:
+    - make sbom scan
+    - if [ "$CI_COMMIT_REF_PROTECTED" = "true" ]; then make sign; else echo "unprotected ref: not signing"; fi
+  artifacts: { paths: [build/sbom.spdx.json, build/sbom.digest, build/vulnerabilities.json] }
+
+disk-images:
+  stage: disk
+  tags: [podman]
+  needs: [os-image, evidence]
+  script: [make qcow2 installer metadata]
+  artifacts: { paths: [build/qcow2/, build/iso/artifact.json, build/release.json] }
+
+kvm:
+  stage: vm-test
+  tags: [kvm]
+  needs: [disk-images, os-image]
+  script: [make test-kvm]
+  artifacts: { when: always, paths: [build/kvm-results.jsonl] }
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true"
+
+promote-canary:
+  stage: release
+  needs: [kvm, disk-images]
+  when: manual
+  script: [make promote CHANNEL=canary]
+  rules:
+    - if: $CI_COMMIT_TAG
+
+promote-stable:
+  stage: release
+  needs: [promote-canary, disk-images]
+  when: manual
+  script: [make promote CHANNEL=stable]
+  rules:
+    - if: $CI_COMMIT_TAG

@@ -1,0 +1,13 @@
+[Unit]
+Description=Artisan OS privileged host-action broker socket
+
+[Socket]
+ListenStream=/run/artisan/host-broker.sock
+SocketUser=root
+SocketGroup=artisan-os-agent
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+
+[Install]
+WantedBy=sockets.target

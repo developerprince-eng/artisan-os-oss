@@ -1,0 +1,23 @@
+[Unit]
+Description=Artisan OS first-boot validation and enrollment
+Documentation=file:///usr/share/doc/artisan-os/README.md
+Wants=network-online.target
+After=network-online.target time-sync.target systemd-machine-id-commit.service
+# Never enrolls twice and never reinitializes: a quarantined node stays
+# quarantined until an operator removes the marker.
+ConditionPathExists=!/var/lib/artisan/quarantine.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/artisan-bootstrap
+# Transient failures (Hive unreachable) are retried; refusals quarantine.
+Restart=on-failure
+RestartSec=30s
+StartLimitIntervalSec=0
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

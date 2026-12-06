@@ -1,0 +1,19 @@
+{
+  "default": [{ "type": "reject" }],
+  "transports": {
+    "docker": {
+      "host18.example.internal/artisan": [
+        {
+          "type": "sigstoreSigned",
+          "keyPath": "/etc/pki/containers/artisan-release.pub",
+          "signedIdentity": { "type": "matchRepository" }
+        }
+      ],
+      "docker.io/library": [{ "type": "insecureAcceptAnything" }],
+      "quay.io": [{ "type": "insecureAcceptAnything" }],
+      "registry.access.redhat.com": [{ "type": "insecureAcceptAnything" }]
+    },
+    "containers-storage": { "": [{ "type": "insecureAcceptAnything" }] },
+    "docker-daemon": { "": [{ "type": "insecureAcceptAnything" }] }
+  }
+}

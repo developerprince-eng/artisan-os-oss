@@ -1,0 +1,12 @@
+{
+  "token_file": "/var/lib/artisan/credentials/hive.token",
+  "broker_socket": "/run/artisan/host-broker.sock",
+  "journal_path": "/var/lib/artisan/maintenance/journal.json",
+  "interval": "15s",
+  "reboot_timeout": "15m",
+  "health": {
+    "selinux": true,
+    "units": ["podraft-daemon.service", "NetworkManager.service"],
+    "paths": []
+  }
+}

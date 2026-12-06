@@ -1,0 +1,12 @@
+# First-boot services and the broker socket are enabled in the image.
+enable artisan-bootstrap.service
+enable artisan-host-broker.socket
+enable artisan-postboot-health.service
+# Role services stay disabled until enrollment assigns a role.
+disable artisan-os-agent.service
+disable artisan-operator-supervisor.service
+disable podraft-daemon.service
+disable etcd.service
+# Hive coordinates updates; nothing updates the host on a timer.
+disable bootc-fetch-apply-updates.timer
+disable dnf-makecache.timer

@@ -1,0 +1,22 @@
+[Unit]
+Description=Artisan OS privileged host-action broker
+Requires=artisan-host-broker.socket
+After=artisan-host-broker.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/artisan-host-broker
+# Root is required for bootc and reboot; everything else is taken away.
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+MemoryDenyWriteExecute=yes

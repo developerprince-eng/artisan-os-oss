@@ -1,0 +1,170 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"artisan-os/api/v1alpha1"
+)
+
+type fakeInfo struct {
+	mid     string
+	selinux bool
+	flags   map[string]bool
+}
+
+func (f *fakeInfo) MachineID() (string, error) {
+	if f.mid == "" {
+		return "", errors.New("no machine id")
+	}
+	return f.mid, nil
+}
+func (f *fakeInfo) OSVersion() string         { return "0.1.0" }
+func (f *fakeInfo) SELinuxEnforcing() bool    { return f.selinux }
+func (f *fakeInfo) CPUFlags() map[string]bool { return f.flags }
+
+type fakeHive struct {
+	reqs []v1alpha1.EnrollmentRequest
+	resp v1alpha1.EnrollmentResponse
+	err  error
+}
+
+func (h *fakeHive) Enroll(_ context.Context, r v1alpha1.EnrollmentRequest) (v1alpha1.EnrollmentResponse, error) {
+	h.reqs = append(h.reqs, r)
+	return h.resp, h.err
+}
+
+type fakeSystemd struct{ units []string }
+
+func (s *fakeSystemd) EnableNow(_ context.Context, u ...string) error {
+	s.units = append(s.units, u...)
+	return nil
+}
+
+func setup(t *testing.T) (*Bootstrapper, *fakeHive, *fakeSystemd, *fakeInfo) {
+	t.Helper()
+	dir := t.TempDir()
+	tok := filepath.Join(dir, "enrollment.token")
+	os.WriteFile(tok, []byte("one-time\n"), 0o600)
+	info := &fakeInfo{mid: strings.Repeat("a", 32), selinux: true}
+	hive := &fakeHive{resp: v1alpha1.EnrollmentResponse{Node: "node-1", Role: v1alpha1.RoleWorker, ServiceAccount: "artisan-node-node-1", Token: "psa.x.y", EnrolledAt: time.Now()}}
+	sd := &fakeSystemd{}
+	return &Bootstrapper{
+		Node: "node-1", HiveURL: "https://hive:7480", StateDir: filepath.Join(dir, "state"), TokenFile: tok,
+		NodeEnv: filepath.Join(dir, "node.env"), Hive: hive, Systemd: sd, Info: info, RequireSELinux: true,
+	}, hive, sd, info
+}
+
+func TestEnrollThenVerify(t *testing.T) {
+	b, hive, sd, _ := setup(t)
+	e, err := b.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Role != v1alpha1.RoleWorker || len(hive.reqs) != 1 || hive.reqs[0].Token != "one-time" || hive.reqs[0].PublicKey == "" {
+		t.Fatalf("enrollment %+v reqs %+v", e, hive.reqs)
+	}
+	if _, err := os.Stat(b.TokenFile); !os.IsNotExist(err) {
+		t.Fatal("one-time token must be removed")
+	}
+	env, _ := os.ReadFile(b.NodeEnv)
+	if !strings.Contains(string(env), "PODRAFT_NODE_ID=node-1") {
+		t.Fatalf("env = %s", env)
+	}
+	if strings.Join(sd.units, ",") != "artisan-os-agent.service,podraft-daemon.service" {
+		t.Fatalf("units = %v", sd.units)
+	}
+	// Second boot: no new enrollment, same identity.
+	if _, err := b.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(hive.reqs) != 1 {
+		t.Fatal("re-enrolled on reboot")
+	}
+}
+
+func TestClonedDiskIsQuarantined(t *testing.T) {
+	b, _, _, info := setup(t)
+	if _, err := b.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	info.mid = strings.Repeat("b", 32)
+	if _, err := b.Run(context.Background()); !errors.Is(err, ErrQuarantined) {
+		t.Fatalf("err = %v", err)
+	}
+	if _, ok := b.Quarantined(); !ok {
+		t.Fatal("marker missing")
+	}
+	// Quarantine sticks until removed.
+	info.mid = strings.Repeat("a", 32)
+	if _, err := b.Run(context.Background()); !errors.Is(err, ErrQuarantined) {
+		t.Fatal("quarantine must persist")
+	}
+}
+
+func TestRefusedEnrollmentQuarantinesButTransientRetries(t *testing.T) {
+	b, hive, _, _ := setup(t)
+	hive.err = errors.New("connection refused")
+	if _, err := b.Run(context.Background()); err == nil || errors.Is(err, ErrQuarantined) {
+		t.Fatalf("transient err = %v", err)
+	}
+	// The key from the interrupted attempt is reused.
+	hive.err = nil
+	if _, err := b.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if hive.reqs[0].PublicKey != hive.reqs[1].PublicKey {
+		t.Fatal("identity key changed across retries")
+	}
+
+	b2, hive2, _, _ := setup(t)
+	hive2.err = errors.Join(ErrUnauthorized, errors.New("token already used"))
+	if _, err := b2.Run(context.Background()); !errors.Is(err, ErrQuarantined) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestBadResponseAndMissingToken(t *testing.T) {
+	b, hive, _, _ := setup(t)
+	hive.resp.Node = "other"
+	if _, err := b.Run(context.Background()); !errors.Is(err, ErrQuarantined) {
+		t.Fatalf("err = %v", err)
+	}
+	b2, _, _, _ := setup(t)
+	os.Remove(b2.TokenFile)
+	if _, err := b2.Run(context.Background()); err == nil || errors.Is(err, ErrQuarantined) {
+		t.Fatalf("err = %v", err)
+	}
+	b3, _, _, _ := setup(t)
+	b3.Node = ""
+	if _, err := b3.Run(context.Background()); err == nil {
+		t.Fatal("empty node accepted")
+	}
+}
+
+func TestPreflight(t *testing.T) {
+	b, _, _, info := setup(t)
+	info.selinux = false
+	info.flags = map[string]bool{}
+	b.CheckCPU = true
+	b.NotBefore = time.Now().Add(time.Hour)
+	b.MinFreeBytes = 100
+	b.FreeBytes = func(string) (uint64, error) { return 10, nil }
+	problems := b.Preflight()
+	if len(problems) < 3 {
+		t.Fatalf("problems = %v", problems)
+	}
+	b.FreeBytes = func(string) (uint64, error) { return 0, errors.New("statfs") }
+	info.mid = ""
+	if p := b.Preflight(); !strings.Contains(strings.Join(p, ";"), "statfs") {
+		t.Fatalf("problems = %v", p)
+	}
+	if _, err := b.Run(context.Background()); !errors.Is(err, ErrQuarantined) {
+		t.Fatal("failed preflight must quarantine")
+	}
+}
