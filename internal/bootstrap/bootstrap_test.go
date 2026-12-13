@@ -76,7 +76,7 @@ func TestEnrollThenVerify(t *testing.T) {
 	if !strings.Contains(string(env), "PODRAFT_NODE_ID=node-1") {
 		t.Fatalf("env = %s", env)
 	}
-	if strings.Join(sd.units, ",") != "artisan-os-agent.service,podraft-daemon.service" {
+	if strings.Join(sd.units, ",") != "artisan-os-agent.service,nginx.service,podraft-daemon.service" {
 		t.Fatalf("units = %v", sd.units)
 	}
 	// Second boot: no new enrollment, same identity.
@@ -85,6 +85,33 @@ func TestEnrollThenVerify(t *testing.T) {
 	}
 	if len(hive.reqs) != 1 {
 		t.Fatal("re-enrolled on reboot")
+	}
+}
+
+func TestTokenIsSharedBeforeServicesStart(t *testing.T) {
+	b, _, sd, _ := setup(t)
+	b.CAFile, b.AllowInsecure = "/etc/artisan/hive-ca.pem", true
+	var shared string
+	b.ShareToken = func(p string) error {
+		if len(sd.units) != 0 {
+			t.Error("services started before the token was shared")
+		}
+		shared = p
+		return nil
+	}
+	e, err := b.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(shared); err != nil || len(sd.units) == 0 {
+		t.Fatalf("shared %q: %v, units %v", shared, err, sd.units)
+	}
+	if e.CAFile != b.CAFile || !e.AllowInsecure {
+		t.Fatalf("trust settings not recorded: %+v", e)
+	}
+	b.ShareToken = func(string) error { return errors.New("no such group") }
+	if _, err := b.Run(context.Background()); err == nil {
+		t.Fatal("want share error")
 	}
 }
 
@@ -140,10 +167,15 @@ func TestBadResponseAndMissingToken(t *testing.T) {
 	if _, err := b2.Run(context.Background()); err == nil || errors.Is(err, ErrQuarantined) {
 		t.Fatalf("err = %v", err)
 	}
-	b3, _, _, _ := setup(t)
-	b3.Node = ""
-	if _, err := b3.Run(context.Background()); err == nil {
-		t.Fatal("empty node accepted")
+	for _, name := range []string{"", "localhost"} {
+		b3, hive3, _, _ := setup(t)
+		b3.Node = name
+		if _, err := b3.Run(context.Background()); err == nil || errors.Is(err, ErrQuarantined) {
+			t.Fatalf("node %q: err = %v, want a retryable error", name, err)
+		}
+		if len(hive3.reqs) != 0 {
+			t.Fatalf("node %q was offered to Hive", name)
+		}
 	}
 }
 

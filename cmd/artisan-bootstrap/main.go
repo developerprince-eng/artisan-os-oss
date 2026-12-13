@@ -1,6 +1,8 @@
 // Command artisan-bootstrap validates the host and enrolls it with Hive on
 // first boot; on later boots it verifies the stored identity and starts the
-// node's role services.
+// node's role services. Two commands are for operators only: create-cluster
+// starts a new cluster and add-node prepares a node to join it. A timer runs
+// refresh-control-plane to follow a growing control plane (ADR 0004).
 package main
 
 import (
@@ -11,74 +13,139 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"os/user"
-	"strconv"
 	"strings"
 	"time"
 
 	"artisan-os/api/v1alpha1"
 	"artisan-os/internal/bootstrap"
+	"artisan-os/internal/cluster"
 	"artisan-os/internal/config"
 	"artisan-os/internal/diskfree"
+	"artisan-os/internal/filelock"
 	"artisan-os/internal/hiveclient"
 	"artisan-os/internal/hostinfo"
 )
 
 var version = "dev"
 
+// exitQuarantined tells systemd not to retry (RestartPreventExitStatus= in
+// artisan-bootstrap.service): only an operator can lift a quarantine.
+const exitQuarantined = 77
+
 func main() {
 	showVersion := flag.Bool("version", false, "Print the version and exit")
+	flag.Usage = usage
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(version)
 		return
 	}
 	log.SetFlags(0)
-	if err := run(); err != nil {
-		log.Fatalf("artisan-bootstrap: %v", err)
+	start := join
+	if flag.NArg() > 0 {
+		start = func() error { return operatorCommand(flag.Args()) }
+	}
+	if err := start(); err != nil {
+		log.Printf("artisan-bootstrap: %v", err)
+		if errors.Is(err, bootstrap.ErrQuarantined) {
+			os.Exit(exitQuarantined)
+		}
+		os.Exit(1)
 	}
 }
 
-func run() error {
+// join is what artisan-bootstrap.service runs at every boot: enroll the node,
+// or verify its enrollment. It never creates a cluster.
+func join() error {
 	cfg := config.DefaultBootstrap()
 	if _, err := config.Load("bootstrap.json", &cfg); err != nil {
 		return err
 	}
-	if cfg.HiveURL == "" {
-		return errors.New("hive_url is not configured in /etc/artisan/bootstrap.json")
-	}
-	hive, err := hiveclient.New(hiveclient.Options{BaseURL: cfg.HiveURL, CAFile: cfg.CAFile, AllowInsecure: cfg.AllowInsecure})
+	release, err := lock(0)
 	if err != nil {
 		return err
 	}
+	defer release()
+	p := paths(cfg)
+	if err := cluster.Interrupted(p); err != nil {
+		return err
+	}
+	b, err := newBootstrapper(cfg)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	joiner := &cluster.Joiner{Paths: p, HostNode: b.Node, LocalAddress: cluster.LocalAddress, OpenPorts: openPorts, ShareWithEtcd: shareWithEtcd}
+	etcd := &cluster.EtcdJoiner{Paths: p, Etcd: etcdctl(p), Systemd: systemctl{}, Timeout: 10 * time.Minute, Poll: 5 * time.Second, Logf: log.Printf}
+	b.BeforeServices = func(ctx context.Context, e bootstrap.Enrollment) error {
+		if err := joiner.Discard(e); err != nil {
+			log.Printf("warning: %v", err)
+		}
+		return etcd.Join(ctx)
+	}
+
+	_, err = bootstrap.LoadEnrollment(cfg.StateDir)
+	_, quarantined := b.Quarantined()
+	if errors.Is(err, os.ErrNotExist) && !quarantined {
+		file, err := joiner.Install(ctx)
+		if err != nil {
+			return err
+		}
+		if file != nil {
+			b.HiveURL, b.CAFile, b.AllowInsecure, b.Token = file.HiveURL, p.CAFile(), false, file.Token
+		}
+		if b.HiveURL == "" {
+			return fmt.Errorf("hive_url is not configured in /etc/artisan/bootstrap.json and there is no %s; to start a new cluster instead, run artisan-bootstrap %s", p.JoinFile(), createCommand)
+		}
+		hive, err := hiveclient.New(hiveclient.Options{BaseURL: b.HiveURL, CAFile: b.CAFile, AllowInsecure: b.AllowInsecure})
+		if err != nil {
+			return err
+		}
+		b.Hive = enroller{hive}
+	}
+	e, err := b.Run(ctx)
+	if err != nil {
+		return err
+	}
+	if w := cluster.ExpiryWarning(p, time.Now()); w != "" {
+		log.Printf("warning: %s", w)
+	}
+	log.Printf("artisan-bootstrap %s: node %s enrolled as %s", version, e.Node, e.Role)
+	return nil
+}
+
+// lock keeps the service and an operator's command from changing this node's
+// identity at the same time.
+func lock(wait time.Duration) (func(), error) {
+	return filelock.Acquire("/run/artisan/bootstrap.lock", wait)
+}
+
+// newBootstrapper prepares enrollment for this host. Hive is set by the
+// caller; verifying an existing enrollment does not need it.
+func newBootstrapper(cfg config.Bootstrap) (*bootstrap.Bootstrapper, error) {
 	node := cfg.Node
 	if node == "" {
 		h, err := os.Hostname()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		node, _, _ = strings.Cut(strings.ToLower(h), ".")
 	}
 	b := &bootstrap.Bootstrapper{
 		Node: node, HiveURL: cfg.HiveURL, StateDir: cfg.StateDir, TokenFile: cfg.TokenFile, NodeEnv: cfg.NodeEnv,
-		Hive: enroller{hive}, Systemd: systemctl{}, Info: hostinfo.Reader{Root: "/"},
+		Systemd: systemctl{}, Info: hostinfo.Reader{Root: "/"},
 		MinFreeBytes: cfg.MinFreeBytes, FreeBytes: diskfree.Bytes,
 		CheckCPU: cfg.CheckCPU, RequireSELinux: cfg.RequireSELinux,
+		CAFile: cfg.CAFile, AllowInsecure: cfg.AllowInsecure,
+		ShareToken: func(p string) error { return shareWithAgent(p, "artisan-os-agent") },
 	}
 	if cfg.NotBefore != "" {
+		var err error
 		if b.NotBefore, err = time.Parse(time.RFC3339, cfg.NotBefore); err != nil {
-			return fmt.Errorf("not_before: %w", err)
+			return nil, fmt.Errorf("not_before: %w", err)
 		}
 	}
-	e, err := b.Run(context.Background())
-	if err != nil {
-		return err
-	}
-	if err := shareWithAgent(cfg.StateDir+"/credentials/hive.token", "artisan-os-agent"); err != nil {
-		return err
-	}
-	log.Printf("artisan-bootstrap %s: node %s enrolled as %s", version, e.Node, e.Role)
-	return nil
+	return b, nil
 }
 
 // enroller maps Hive's refusal onto bootstrap's quarantine signal.
@@ -94,16 +161,8 @@ func (e enroller) Enroll(ctx context.Context, req v1alpha1.EnrollmentRequest) (v
 
 // shareWithAgent gives the agent's group read access to the node token.
 func shareWithAgent(path, group string) error {
-	g, err := user.LookupGroup(group)
-	if err != nil {
-		return fmt.Errorf("look up group %s: %w", group, err)
-	}
-	gid, err := strconv.Atoi(g.Gid)
-	if err != nil {
+	if err := giveToGroup(path, group); err != nil {
 		return err
-	}
-	if err := os.Chown(path, 0, gid); err != nil {
-		return fmt.Errorf("chown %s: %w", path, err)
 	}
 	return os.Chmod(path, 0o640)
 }

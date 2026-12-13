@@ -155,6 +155,21 @@ func (a *Agent) Reconcile(ctx context.Context) error {
 	return a.report(ctx, state, obs)
 }
 
+// ReportOnly publishes the status once. It never executes a request and
+// never writes the journal, so it can run beside the agent.
+func (a *Agent) ReportOnly(ctx context.Context) error {
+	state, err := a.Journal.Load()
+	if err != nil {
+		return err
+	}
+	obs, err := a.observe(ctx)
+	if err != nil {
+		return err
+	}
+	a.resolveInFlight(&state, obs)
+	return a.report(ctx, state, obs)
+}
+
 // resolveInFlight settles a pending reboot from the evidence on the host.
 // It reports whether the journal changed.
 func (a *Agent) resolveInFlight(state *journal.State, obs observed) bool {

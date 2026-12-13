@@ -8,10 +8,13 @@ cordons, drains, reboots and validates each node and rolls it back when it
 fails. [Artisan Hub](../nodejs/developerprince-artisan-hub) shows the fleet and
 drives rollouts.
 
-> **Status (5 Dec 2026): Phase 1–5 code, G0 open.** The host components, the
-> Hive OS Lifecycle Manager and the Hub page are implemented and unit tested.
-> No image has been built or booted yet: gate **G0** (choosing a supported
-> Rocky 10 bootc base) is open, so `make os-image` stops on purpose. See
+> **Status (13 Dec 2026): a three-control-plane cluster works in VMs, G0 not closed.**
+> The image is composed from Rocky 10.3 packages and includes the Hive daemon
+> and etcd. In KVM a fresh node enrolls with a real Hive, runs a container, and
+> Hive updates it and rolls back a broken release. A first node can also start
+> its own cluster, workers can join it, and with three control-plane nodes it
+> survives the loss of one. Not production-ready: see
+> [what is not verified](#what-is-not-verified-yet) and
 > [ADR 0001](docs/adr/0001-image-based-lifecycle-bootc.md).
 
 ## How the pieces fit
@@ -31,7 +34,7 @@ Hub (UI) ──► Hive API ──► OSLM controller (leader only, fenced)
 
 | Component | Where | Role |
 | --- | --- | --- |
-| `artisan-bootstrap` | this repo, `cmd/` | First boot: preflight (clock, SELinux, x86-64-v3, disk, machine ID), node key, one-time-token enrollment, role services. Quarantines on refusal. |
+| `artisan-bootstrap` | this repo, `cmd/` | First boot: preflight (clock, SELinux, x86-64-v3, disk, machine ID), node key, one-time-token enrollment, role services. Quarantines on refusal. Operators also run it to [create a cluster and add nodes](docs/runbooks/enrollment.md#first-control-plane-node). |
 | `artisan-os-agent` | this repo, `cmd/` | Unprivileged reconciler: reports booted/staged/rollback digests, boot ID and health; executes Stage / Activate / Rollback **at most once** per operation via a durable journal. |
 | `artisan-host-broker` | this repo, `cmd/` | The only root service after enrollment. Four typed methods; digest-pinned refs from allowlisted repositories only; peer UID checked with `SO_PEERCRED`. |
 | OS Lifecycle Manager | Hive, `internal/oslm` | Releases, rollouts, enrollment, node identities; leader-run state machine with disruption budget, etcd quorum guard and fencing. `--enable-os-lifecycle`. |
@@ -42,13 +45,13 @@ Hub (UI) ──► Hive API ──► OSLM controller (leader only, fenced)
 ```text
 api/v1alpha1/      wire contract shared with Hive (mirrored in internal/oslm/domain)
 cmd/               artisan-bootstrap, artisan-host-broker, artisan-os-agent
-internal/          agent, broker, bootc adapter, bootstrap, journal, health, hiveclient, …
+internal/          agent, broker, bootc adapter, bootstrap, cluster, pki, journal, health, hiveclient, …
 Containerfile      bootable image composition (needs the G0 base)
-manifests/         pinned base digest, packages, compatibility matrix, release schema
+manifests/         pinned base digest, packages, Hive and etcd versions, compatibility matrix
 rootfs/            image-owned units, presets, sysusers, tmpfiles, vendor config
 security/          image trust policy, registries.d, sysctl hardening, vuln gate, SELinux plan
 installer/         bootc kickstart (explicit target disk) and conventional fallback
-rpm/               artisan-os.spec (host components as a signed RPM)
+rpm/               specs for artisan-os, artisan-hive and artisan-etcd; patches/ for Hive
 scripts/           build wrappers behind the Makefile contract
 tests/kvm/         KVM validation harness (blueprint §10)
 docs/              ADRs and runbooks
@@ -59,14 +62,29 @@ docs/              ADRs and runbooks
 ```bash
 make test vet          # works anywhere Go 1.24+ runs
 make build             # linux binaries in build/bin
-make verify-base       # G0: needs BASE_IMAGE pinned in manifests/base.env
-make rpm os-image      # signed RPM, then the bootable OCI candidate
+make base-image        # compose the Rocky 10 bootable base (rootful podman)
+make rpm os-image      # the three RPMs built on Rocky, then the bootable OCI candidate
 make sbom scan sign    # SBOM (SPDX), vulnerability gate, cosign signature + attestations
 make qcow2 installer   # unified image-builder (bootc-image-builder is deprecated)
 make metadata          # release.json (blueprint §4.3)
 make test-kvm          # boot, enroll, upgrade and roll back real VMs
 make promote CHANNEL=canary   # same digest, no rebuild; registers it with Hive
 ```
+
+For a local development build, as root on a Linux host (WSL 2 works; build on
+a Linux filesystem, not `/mnt/c`):
+
+```bash
+make base-image
+ALLOW_DIRTY=1 make rpm
+PUSH=0 make os-image
+```
+
+`make rpm` also builds the Hive daemon from the commit pinned in
+`manifests/components.env` (set `HIVE_SOURCE=/path/to/hive` to use a local
+clone instead of fetching it) and packages the upstream etcd release after
+checking its SHA-256. To move Hive forward, change `HIVE_REF` there and drop
+any `rpm/patches/hive-*.patch` the new commit already contains.
 
 Every image target reads pinned inputs from `manifests/base.env` and refuses
 placeholders and floating tags. Tags are discovery pointers only; rollouts
@@ -77,13 +95,15 @@ always use the digest in the release metadata.
 | Path | Owner | Notes |
 | --- | --- | --- |
 | `/usr` | image | Replaced by each deployment. Units, binaries, `/usr/lib/artisan/*.json` defaults. |
-| `/etc/artisan` | node | Overrides of the vendor JSON; `bootstrap.json`, `node.env`, one-time `enrollment.token` (deleted after use). |
-| `/var/lib/artisan` | node | `enrollment.json`, `identity/node.key` (0600), `credentials/hive.token` (0640, agent group), `maintenance/journal.json`, `quarantine.json`. Never reverted by a rollback. |
+| `/etc/artisan` | node | Overrides of the vendor JSON; `bootstrap.json`, `node.env`, one-time `enrollment.token` or `join.json` (deleted after use). `cluster.env` and `pki/`: this node's certificates, and how it reaches Hive and etcd. |
+| `/etc/podraft` | node | `podraft-daemon.env` (etcd endpoints, TLS, flags) and `secrets.key`, over the defaults in `/usr/lib/podraft`. |
+| `/etc/etcd` | node | `etcd.env` (membership and TLS, over the single-member loopback defaults in `/usr/lib/etcd`) and `pki/`. |
+| `/var/lib/artisan` | node | `enrollment.json`, `identity/node.key` (0600), `credentials/hive.token` (0640, agent group), `maintenance/journal.json`, `quarantine.json`; `control-plane.json`, the Hive and etcd members the node knows, refreshed every five minutes; `cluster/member.json` on a control-plane node that joined, its progress; on the node that created the cluster, `cluster/` with its certificate authorities. Never reverted by a rollback. |
 | `/run/artisan` | runtime | Broker socket. |
 
 ## Operating it
 
-* [Enroll a node](docs/runbooks/enrollment.md)
+* [Create a cluster, enroll a node](docs/runbooks/enrollment.md)
 * [Roll out an OS release](docs/runbooks/rollout.md)
 * [A rollout halted, or a node is in Recovery](docs/runbooks/recovery.md)
 * [Compatibility matrix](manifests/compatibility.json)
@@ -93,12 +113,68 @@ always use the digest in the release metadata.
 * [0001 Image-based lifecycle with bootc, behind gate G0](docs/adr/0001-image-based-lifecycle-bootc.md)
 * [0002 Pull-based maintenance protocol and at-most-once reboots](docs/adr/0002-pull-maintenance-protocol.md)
 * [0003 Node enrollment and identity](docs/adr/0003-node-enrollment-and-identity.md)
+* [0004 Cluster creation](docs/adr/0004-cluster-creation.md)
+
+## What has been verified
+
+On 2026-12-12 with one KVM guest (UEFI, ext4 root, 2 vCPU) and a throwaway
+signing key.
+
+[tests/kvm/milestone](tests/kvm/milestone/run.sh), the host alone (run before
+the Hive daemon and etcd were added to the image):
+
+* the guest boots with SELinux enforcing, no failed units and its own machine ID;
+* the host broker refuses other users, unknown methods, foreign repositories,
+  tags and an unsigned image, and stages a signed one;
+* reboot into the update and rollback to the previous image both work, through
+  the broker, and data in `/var` survives both.
+
+[tests/kvm/e2e](tests/kvm/e2e/run.sh), with a real Hive control plane running
+from the same image in containers, from a clean install (23 checks):
+
+* the guest enrolls by itself as a worker, becomes Ready, passes its health
+  gates, and the one-time token is gone from both sides;
+* Hive runs a container on it and removes it again;
+* an unsigned release halts while staging: no cordon, no reboot;
+* a good release completes with exactly one reboot;
+* a release that boots without its Hive daemon is rolled back by Hive, and the
+  node stays cordoned for review.
+
+[tests/kvm/cluster](tests/kvm/cluster/run.sh), two guests and no other Hive, TLS
+throughout, from a clean install on 2026-12-13 (48 checks):
+
+* nothing happens until an operator acts, and `create-cluster` refuses a wrong
+  host name, a foreign address and a node provisioned to join;
+* an interrupted creation finishes when the command is repeated, with the same
+  keys, and a second cluster is refused;
+* the first node enrolls with its own Hive; a worker joins with a join file;
+* etcd refuses clients without a certificate, and its peer port refuses a
+  worker's certificate;
+* the worker runs a container with a Hive secret, and Hive returns its logs;
+* both nodes come back healthy from a reboot, with the same identities.
+
+[tests/kvm/cluster/grow.sh](tests/kvm/cluster/grow.sh), four guests, from a
+clean install on 2026-12-13 (68 checks):
+
+* a cluster with one worker grows to three etcd members; the worker's container
+  keeps running and every node learns the new addresses;
+* a refused token stops a node before it touches etcd, and a node that loses
+  power halfway through joining finishes by itself;
+* with the first node's power cut, Hive takes changes, the worker starts a new
+  container (81 seconds after the cut) and survives a reboot, and every OS agent
+  reports to another Hive;
+* the first node comes back as the same etcd member.
 
 ## What is not verified yet
 
-No Artisan image has been built, booted or upgraded; the Containerfile,
-scripts, kickstarts, systemd units and KVM harness have not run on Rocky
-Linux. The bootc CLI flags in `internal/bootc` (`status --format=json`,
-`switch --transport registry --enforce-container-sigpolicy --retain`,
-`rollback`) must be confirmed against the bootc version of the G0 base. The
-Go code is unit tested on Windows and vetted for Linux.
+* The combined role, and draining workloads to another node.
+* Updating nodes of a cluster made with `create-cluster`. With one etcd member
+  Hive never rolls out to it; update that node by hand with `bootc switch`. A
+  rollout across three members is untested.
+* Certificate renewal (node certificates last two years) and etcd backup: neither
+  exists yet.
+* Secure Boot, the installer ISO, bare metal, aarch64, and the default xfs root.
+* `make sbom scan sign qcow2 installer metadata promote`, the three-node suite
+  in `tests/kvm/run.sh` and the GitLab pipeline.
+* Release signing: the RPMs are unsigned and the image ships no release key yet
+  (`/etc/pki/containers/artisan-release.pub`), so it trusts no Artisan image.

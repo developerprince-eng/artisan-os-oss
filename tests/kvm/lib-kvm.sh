@@ -82,7 +82,7 @@ scenario_rollback_retains_var() {
 scenario_untrusted_image() {
   # An image outside the broker allowlist / without a valid signature must be
   # rejected before activation: the node stays on its booted digest.
-  local bad="registry.invalid/unsigned/os@sha256:$(printf '0%.0s' {1..64})"
+  local bad; bad="registry.invalid/unsigned/os@sha256:$(printf '0%.0s' {1..64})"
   hive PUT /os/releases/kvm-untrusted "{\"api_version\":\"os.artisan.io/v1alpha1\",\"os_version\":\"0.0.0-bad\",\"rocky_version\":\"$ROCKY_VERSION\",\"architecture\":\"x86_64\",\"image\":\"$bad\",\"min_protocol\":1,\"max_protocol\":1,\"rollback_safe\":true}" >/dev/null
   rollout kvm-untrusted kvm-untrusted "[\"${GUESTS[1]}\"]" >/dev/null
   wait_for 600 bash -c "hive GET /os/rollouts/kvm-untrusted | jq -e '.phase == \"Halted\"' >/dev/null" || return 1

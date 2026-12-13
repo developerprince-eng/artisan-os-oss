@@ -9,6 +9,10 @@ mkdir -p "$OUT"
 
 # shellcheck source=/dev/null
 source "$ROOT/manifests/base.env"
+# `make base-image` records the base it composed here; it wins over the
+# pinned BASE_IMAGE so a local build uses the local base.
+# shellcheck source=/dev/null
+if [[ -s "$OUT/base.env" ]]; then source "$OUT/base.env"; fi
 OS_VERSION="${OS_VERSION:-$(cat "$ROOT/VERSION")}"
 SOURCE_REVISION="${SOURCE_REVISION:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)}"
 BUILD_TIME="${BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"

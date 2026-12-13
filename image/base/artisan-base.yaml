@@ -1,0 +1,34 @@
+# Compose manifest of the Artisan base. `minimal-plus` is the upstream
+# content set shared by image-based variants: bootc, kernel, bootloader,
+# systemd, NetworkManager, Podman, SSH, LVM/LUKS, firmware.
+metadata:
+  summary: Artisan OS bootable base composed from Rocky Linux 10 packages.
+
+include:
+  - minimal-plus/manifest.yaml
+  - standard/generic-growfs.yaml
+
+packages:
+  - rocky-release
+  - rocky-repos
+  - cloud-utils-growpart
+  - chrony
+
+exclude-packages:
+  - kernel-uki-virt
+  - plymouth
+
+postprocess:
+  # Root filesystem `bootc install` creates unless told otherwise.
+  - |
+    set -xeuo pipefail
+    mkdir -p /usr/lib/bootc/install
+    cat > /usr/lib/bootc/install/20-artisan.toml << EOF
+    [install]
+    root-fs-type = "xfs"
+    EOF
+  # Upstream enables this per distribution ID and does not list Rocky.
+  - |
+    set -xeuo pipefail
+    echo "enable bootloader-update.service" > /usr/lib/systemd/system-preset/85-artisan-bootloader-update.preset
+    systemctl preset bootloader-update.service

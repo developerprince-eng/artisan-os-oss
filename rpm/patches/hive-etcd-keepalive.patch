@@ -1,0 +1,125 @@
+Check etcd connections with keepalive.
+
+A member that loses power closes no connections. Calls already sent to it hung
+until the kernel gave up, about 15 minutes, so a worker started no containers
+although etcd had a quorum. Carried here until the pinned HIVE_REF in
+manifests/components.env contains the change; then drop this patch.
+
+diff --git a/pkg/etcdconn/etcdconn.go b/pkg/etcdconn/etcdconn.go
+index 18415fc..fce2a5c 100644
+--- a/pkg/etcdconn/etcdconn.go
++++ b/pkg/etcdconn/etcdconn.go
+@@ -22,6 +22,16 @@ import (
+ // ErrConfig wraps invalid connection settings.
+ var ErrConfig = errors.New("invalid etcd connection settings")
+ 
++// A member that loses power closes no connections. Without keepalive, calls
++// already sent to it hang until the kernel gives up, about 15 minutes on Linux,
++// while calls to the other members go on. gRPC pings no more often than every
++// 10 seconds. Idle connections are not pinged (PermitWithoutStream), because
++// etcd disconnects clients that do.
++const (
++	keepAliveTime    = 10 * time.Second
++	keepAliveTimeout = 5 * time.Second
++)
++
+ // Config describes how to reach etcd.
+ type Config struct {
+ 	Endpoints string
+@@ -131,7 +141,10 @@ func (c Config) ClientConfig() (clientv3.Config, error) {
+ 	if timeout <= 0 {
+ 		timeout = 5 * time.Second
+ 	}
+-	cfg := clientv3.Config{Endpoints: c.endpoints(), DialTimeout: timeout}
++	cfg := clientv3.Config{
++		Endpoints: c.endpoints(), DialTimeout: timeout,
++		DialKeepAliveTime: keepAliveTime, DialKeepAliveTimeout: keepAliveTimeout,
++	}
+ 	if c.TLSEnabled() {
+ 		tlsCfg, err := c.tlsConfig()
+ 		if err != nil {
+diff --git a/pkg/etcdconn/etcdconn_test.go b/pkg/etcdconn/etcdconn_test.go
+index 2a33f9b..6eb77cf 100644
+--- a/pkg/etcdconn/etcdconn_test.go
++++ b/pkg/etcdconn/etcdconn_test.go
+@@ -1,6 +1,7 @@
+ package etcdconn
+ 
+ import (
++	"context"
+ 	"crypto/ecdsa"
+ 	"crypto/elliptic"
+ 	"crypto/rand"
+@@ -10,12 +11,16 @@ import (
+ 	"encoding/pem"
+ 	"errors"
+ 	"flag"
++	"io"
+ 	"math/big"
++	"net"
+ 	"os"
+ 	"path/filepath"
+ 	"strings"
+ 	"testing"
+ 	"time"
++
++	clientv3 "go.etcd.io/etcd/client/v3"
+ )
+ 
+ // writePKI writes a self-signed CA and a client certificate signed by it.
+@@ -158,3 +163,55 @@ func TestRegisterFlags(t *testing.T) {
+ 		t.Errorf("config = %+v", c)
+ 	}
+ }
++
++// silentMember accepts HTTP/2 connections and never answers a request or a
++// ping, like an etcd member that lost power: nothing closes the connection.
++func silentMember(t *testing.T) string {
++	t.Helper()
++	ln, err := net.Listen("tcp", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { ln.Close() })
++	go func() {
++		for {
++			conn, err := ln.Accept()
++			if err != nil {
++				return
++			}
++			conn.Write([]byte{0, 0, 0, 4, 0, 0, 0, 0, 0}) // an empty SETTINGS frame: "connected"
++			go func() {
++				defer conn.Close()
++				io.Copy(io.Discard, conn)
++			}()
++		}
++	}()
++	return ln.Addr().String()
++}
++
++// Without keepalive such a call ends when the kernel drops the connection,
++// about 15 minutes later on Linux.
++func TestClientConfig_GivesUpOnASilentMember(t *testing.T) {
++	if testing.Short() {
++		t.Skip("takes as long as the keepalive")
++	}
++	t.Parallel()
++	cc, err := Config{Endpoints: silentMember(t)}.ClientConfig()
++	if err != nil {
++		t.Fatal(err)
++	}
++	cli, err := clientv3.New(cc)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer cli.Close()
++
++	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
++	defer cancel()
++	start := time.Now()
++	_, err = cli.Put(ctx, "k", "v")
++	if err == nil || ctx.Err() != nil {
++		t.Fatalf("Put() = %v after %s, want the dead connection noticed within seconds", err, time.Since(start))
++	}
++	t.Logf("gave up after %s: %v", time.Since(start).Round(time.Second), err)
++}

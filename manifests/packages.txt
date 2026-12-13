@@ -20,7 +20,8 @@ nftables
 wireguard-tools
 chrony
 
-# Storage and host utilities
+# Storage and host utilities (zstd: bootc runtime dependency)
+zstd
 lvm2
 xfsprogs
 cryptsetup
@@ -30,5 +31,9 @@ audit
 # Optional remote access; disabled unless the role or policy enables it
 openssh-server
 
-# Control-plane consensus (enabled only on control-plane/combined roles)
-etcd
+# Per-machine provisioning (enrollment token, hostname) and VM integration
+cloud-init
+qemu-guest-agent
+
+# Not listed here: etcd (not packaged in Rocky Linux 10) and the Hive daemon.
+# `make rpm` builds both from the pins in manifests/components.env.

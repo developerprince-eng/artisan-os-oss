@@ -1,6 +1,6 @@
 # 0001 Image-based OS lifecycle with bootc, behind gate G0
 
-* Status: Accepted, conditional on G0 (open)
+* Status: Accepted; route (b) chosen and under validation, G0 not closed
 * Date: 2026-12-05
 
 ## Context
@@ -37,9 +37,40 @@ upstream request for official images was unanswered when checked.
 5. Disk images come from the unified `image-builder` CLI with `--bootc-ref`
    (bootc-image-builder is deprecated upstream).
 
+## Update 2026-12-12: route (b), our own Rocky base
+
+* Checked again: no `rockylinux-bootc` image is published on quay.io or
+  docker.io. An ordinary image such as `rockylinux/rockylinux:10.3-ubi` has no
+  kernel, bootloader or bootc and cannot be used; `make verify-base` rejects it.
+* Rocky 10.3 packages the whole stack itself (bootc 1.17.1, ostree,
+  rpm-ostree, bootupd, composefs), so `make base-image` (`image/base`) composes
+  a bootable base inside a Rocky container, using the upstream CentOS compose
+  tool and manifests (pinned by digest) for the layout only. First result: 286
+  packages, all from the Rocky Enterprise Software Foundation and signed with
+  one key (`5b106c736fedfc85`).
+* Findings to carry forward:
+  - `etcd` is not packaged in Rocky 10. The image installs our own RPMs of the
+    upstream etcd release and of the Hive daemon, both pinned in
+    `manifests/components.env`. We own their security updates.
+  - `/` is a read-only composefs image that always reports 0% free. Anything
+    that measures free space on `/` is wrong here: Hive did, and tainted every
+    node `disk-pressure`. `rpm/patches/hive-disk-pressure-var.patch` makes it
+    measure `/var` until Hive itself does.
+  - cloud-init on Rocky prefers the FQDN, so user data with only `hostname`
+    leaves the machine called `localhost`. Bootstrap waits for a real name.
+  - Signature lookup (`registries.d`) uses the *physical* pull location, so a
+    mirror needs its own entry or every image is rejected.
+  - A node installed from local container storage reports a different image
+    digest than the registry. Updates and rollbacks are unaffected (Hive uses
+    the digest the node reports), but a new node is not recognised as already
+    running the release until its first update.
+* Still needed to close G0: Secure Boot, the installer ISO and bare metal, xfs
+  root, a real release key and registry, trademark/redistribution review, and
+  an owner for rebuilding the base when Rocky ships fixes.
+
 ## Consequences
 
-* `make os-image` fails until G0 pins `BASE_IMAGE`; this is intentional.
+* `make os-image` needs a base: run `make base-image`, or pin `BASE_IMAGE`.
 * `/var` is shared across deployments and never reverted: application data
   and Artisan state survive rollbacks, so a release that changes persistent
   state irreversibly must be marked `rollback_safe: false`.

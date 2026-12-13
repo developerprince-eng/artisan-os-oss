@@ -8,7 +8,7 @@ require_tool podman
 tag="$RELEASE_REPOSITORY:$OS_VERSION-candidate"
 log "Building $tag from $BASE_IMAGE"
 podman build \
-  --pull=always \
+  --pull=missing \
   --platform "linux/${ARCH/x86_64/amd64}" \
   --build-context rpms="$OUT/rpms" \
   --build-arg BASE_IMAGE="$BASE_IMAGE" \
@@ -16,7 +16,8 @@ podman build \
   --build-arg ROCKY_VERSION="$ROCKY_VERSION" \
   --build-arg BUILD_TIME="$BUILD_TIME" \
   --build-arg SOURCE_REVISION="$SOURCE_REVISION" \
-  --timestamp "$(date -u -d "$BUILD_TIME" +%s)" \
+  --build-arg RPMS_SHA256="$(cat "$OUT"/rpms/*.rpm | sha256sum | cut -d' ' -f1)" \
+  --security-opt=label=disable \
   -f "$ROOT/Containerfile" -t "$tag" "$ROOT"
 
 if [[ "${PUSH:-1}" == "1" ]]; then

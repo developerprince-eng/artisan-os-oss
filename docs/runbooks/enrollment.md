@@ -1,5 +1,16 @@
 # Enroll an Artisan OS node
 
+There are three cases:
+
+* [No cluster yet](#first-control-plane-node): create one on its first node.
+* [A cluster made by `create-cluster`](#add-a-node-with-a-join-file): add
+  nodes with a join file. A cluster you rely on needs
+  [three control-plane nodes](#grow-to-three-control-plane-nodes).
+* [A Hive that runs elsewhere](#join-with-an-enrollment-token), set up by other
+  means: join with an enrollment token and your own etcd settings.
+
+## Join with an enrollment token
+
 1. **Issue a token** — Hub → *OS Lifecycle* → *Enrollment tokens*: pick the
    role (worker, combined, control-plane, operator), optionally bind it to the
    node name, and a lifetime. Or:
@@ -10,14 +21,169 @@
    give it, through cloud-init or the kickstart `%post`:
    * `/etc/artisan/bootstrap.json` → `{"hive_url": "https://hive:7480", "ca_file": "/etc/artisan/hive-ca.pem"}`
    * `/etc/artisan/enrollment.token` (mode 0600)
+   * a hostname, which becomes the node name (or set `"node"` in
+     `bootstrap.json`). With cloud-init, set `local-hostname` in the metadata
+     or `fqdn` in the user data: `hostname` alone leaves Rocky at `localhost`,
+     and a node called `localhost` waits instead of enrolling.
+   * `/etc/podraft/podraft-daemon.env` (mode 0640) → how the Hive daemon
+     reaches the cluster's etcd, for example
+     `PODRAFT_ETCD_ENDPOINTS=https://198.19.7.1:2379`. Setting
+     `PODRAFT_EXTRA_ARGS` here replaces the image's default, so repeat
+     `--authorization-mode=RBAC --enable-os-lifecycle`.
 3. **Boot.** `artisan-bootstrap.service` validates the host, enrolls and
    enables the role's services. Check with
    `journalctl -u artisan-bootstrap` and Hub → *OS Lifecycle* → *Nodes*.
 
+## First control-plane node
+
+Boot a machine from the Artisan OS image with a host name and a fixed IP
+address, and without `enrollment.token` or `join.json`. It stays idle until you
+run, on that machine:
+
+```bash
+sudo artisan-bootstrap create-cluster --name prod --node cp-1 --address 198.19.7.11
+```
+
+* `--node` must be the machine's own node name (its host name, or `"node"` in
+  `bootstrap.json`). It guards against running the command on the wrong machine.
+* `--address` is where the other nodes will reach this one. It ends up in
+  certificates and cannot be changed later.
+* `--role combined` also runs the workload gateway on this node. The default,
+  `control-plane`, does not, but Hive's scheduler ignores the role and may still
+  place workloads there: use `combined`, or cordon the node.
+
+The command creates the certificate authorities and the secrets key, starts etcd
+and Hive with TLS, enrolls the node with its own Hive, and opens TCP ports 7480
+(Hive) and 2379 (etcd) in firewalld. Then:
+
+1. **Back up** `/var/lib/artisan/cluster` and `/etc/podraft/secrets.key` to
+   storage off the node. Without the first you cannot add nodes; without the
+   second, stored secrets are lost. Nothing backs up etcd itself yet.
+2. Read the administrator token from `/var/lib/podraft/bootstrap-admin.token`.
+   Clients trust the CA in `/etc/artisan/pki/cluster-ca.crt`:
+
+   ```bash
+   curl --cacert cluster-ca.crt -H "Authorization: Bearer $TOKEN" https://198.19.7.11:7480/api/v1/nodes
+   ```
+
+`podraftctl` talks to etcd and needs the node's certificate, on the node:
+
+```bash
+sudo bash -c 'set -a; . /etc/artisan/cluster.env; podraftctl node list --endpoints=$PODRAFT_ETCD_ENDPOINTS'
+```
+
+**It refuses** when the node already has an enrollment, a token or join file,
+etcd data or settings, a secrets key, or a quarantine, and says which. There is
+no override: if the node really is to start over, reinstall it.
+
+**It was interrupted**, or Hive did not come up in time: look at
+`journalctl -u etcd -u podraft-daemon`, then run the same command again. It
+continues with the keys it already made. Until then the node enrolls nowhere.
+
+**With one control-plane node** the cluster stops when that node does
+(containers keep running), so [grow to three](#grow-to-three-control-plane-nodes).
+Until then Hive never approves an OS rollout for that node: its quorum check
+would have to allow etcd to go down. Update it by hand:
+
+```bash
+sudo bootc switch host18.example.internal/artisan/os@sha256:<digest>
+sudo systemctl reboot
+```
+
+## Add a node with a join file
+
+Give the new machine a host name and a fixed IP address, then on the first
+node, for a worker:
+
+```bash
+sudo artisan-bootstrap add-node --node worker-1 --address 198.19.7.21 --out /root/worker-1.json
+```
+
+Copy the file to `/etc/artisan/join.json` on the new node within an hour (or the
+`--ttl` you gave), owned by root with mode 0600, and delete every other copy:
+
+```bash
+sudo install -m 0600 worker-1.json /etc/artisan/join.json
+```
+
+`artisan-bootstrap.service` retries every 30 seconds, so the node enrolls by
+itself; check `journalctl -u artisan-bootstrap`. It deletes the file afterwards.
+
+**Treat the file like a root password of the whole cluster**, also after it was
+used: it holds an etcd client certificate and the secrets key, and for a
+control-plane node also an etcd peer certificate. Use SSH. Never put it in
+cloud-init user data or a kickstart, where copies stay behind.
+
+The node certificate is valid for two years, and nothing renews it yet. During
+the last 90 days `artisan-bootstrap` logs a warning at every boot.
+
+## Grow to three control-plane nodes
+
+Add two nodes the same way, with `--role control-plane`, or `--role combined`
+to also run the workload gateway there:
+
+```bash
+sudo artisan-bootstrap add-node --node cp-2 --role control-plane --address 198.19.7.12 --out /root/cp-2.json
+```
+
+**Do both in one sitting.** With two members etcd needs both, so a cluster of
+two stops when *either* node does: that is worse than one. With three it goes on
+without any one of them. Wait until the second node is in before you start the
+third; if you do not, it waits by itself.
+
+The new node enrolls, joins etcd without a vote, copies the data, gets its vote
+and only then starts Hive. Follow it with `journalctl -fu artisan-bootstrap`.
+After a reboot or an error it continues where it was. The members, from any
+control-plane node:
+
+```bash
+sudo etcdctl --cacert /etc/artisan/pki/cluster-ca.crt --cert /etc/artisan/pki/node.crt \
+  --key /etc/artisan/pki/node.key --endpoints https://127.0.0.1:2379 member list
+```
+
+Control-plane nodes must reach each other on TCP 2380 as well as on 7480 and
+2379. `add-node` opens it in firewalld on the first node and the new node opens
+all three on itself. Firewalls in between are yours to open.
+
+The other nodes find out by themselves within about five minutes
+(`artisan-control-plane.timer`; the result is in
+`/var/lib/artisan/control-plane.json`). Workers restart their Hive daemon once
+for each new node; containers keep running. Clients of yours, such as Hub or a
+load balancer, still need the new addresses from you.
+
+**The first node stays special in one way:** it holds the certificate
+authorities, so `add-node` works only there. The cluster runs without it.
+
+**It refuses** to join etcd, and `journalctl -u artisan-bootstrap` says what to
+do, when a member with its name or address has run before, or when the machine
+holds etcd data from elsewhere. It keeps trying, so it continues once that is
+solved.
+
+### When a control-plane node loses power
+
+With three of them the cluster goes on by itself: containers keep running,
+another node takes over as leader, and workers drop their connections to the
+dead node after about 15 seconds. A request to Hive at that very moment can hang
+for up to a minute; send it again. When the node is back it rejoins by itself.
+
+### Replace a lost control-plane node
+
+For any but the first node. While one of three is lost, the other two must stay
+up, so do not put this off.
+
+1. On a running control-plane node, look up the lost member's ID with the
+   command above and remove it: the same command with `member remove <ID>`
+   instead of `member list`.
+2. Decommission the node in Hub → *OS Lifecycle* → *Nodes*.
+3. Reinstall the machine and add it again with `add-node`. It may keep its name
+   and address.
+
 ## If it is quarantined
 
 `/var/lib/artisan/quarantine.json` holds the reason (failed preflight,
-refused token, cloned machine ID). Fix the cause, issue a new token if the
-old one was used, then remove the file and `systemctl restart
+refused token, cloned machine ID). The service has stopped retrying and has
+failed with status 77. Fix the cause, issue a new token if the
+old one was used or expired (for a node with a join file: delete the node's
+`join.json` and make a new one with `add-node`), then remove the file and `systemctl restart
 artisan-bootstrap`. A cloned VM needs a fresh machine ID
 (`rm /etc/machine-id && systemd-machine-id-setup`) and a reboot first.

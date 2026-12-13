@@ -1,4 +1,9 @@
 # Sigstore signatures are stored as OCI artifacts next to the image.
+#
+# This lookup uses the location an image is physically pulled from. A node
+# that pulls through a mirror (registries.conf `location` or `mirror`) needs
+# an entry for the mirror host too; without it every image, signed or not, is
+# rejected with "A signature was required, but no signature exists".
 docker:
   host18.example.internal/artisan:
     use-sigstore-attachments: true

@@ -25,19 +25,36 @@ LABEL org.opencontainers.image.title="Artisan OS" \
 
 # Runtime packages, pinned by the versions in manifests/packages.lock (the
 # make target verifies the lock against the repository metadata first).
-COPY manifests/packages.txt /tmp/artisan/packages.txt
-RUN --mount=type=bind,from=rpms,target=/tmp/artisan/rpms \
-    set -eux; \
-    dnf -y --setopt=install_weak_deps=False install $(grep -Ev '^\s*(#|$)' /tmp/artisan/packages.txt); \
-    dnf -y --setopt=install_weak_deps=False install /tmp/artisan/rpms/*.rpm; \
+COPY --chmod=0644 manifests/packages.txt /usr/share/artisan/packages.txt
+RUN set -eux; \
+    dnf -y --setopt=install_weak_deps=False install $(grep -Ev '^\s*(#|$)' /usr/share/artisan/packages.txt); \
     dnf clean all; \
-    rm -rf /var/cache/dnf /var/log/dnf* /var/lib/dnf/history* /tmp/artisan
+    rm -rf /var/cache/* /var/log/* /var/lib/dnf /run/cloud-init
 
-# Image-owned configuration, units, presets, sysusers and tmpfiles.
-COPY rootfs/ /
-COPY security/containers/policy.json /etc/containers/policy.json
-COPY security/containers/registries.d/ /etc/containers/registries.d/
-COPY security/hardening/sysctl.d/ /usr/lib/sysctl.d/
+# RPMS_SHA256 is checked, and it invalidates the build cache when the RPMs
+# change: the cache does not look inside a bind mount.
+ARG RPMS_SHA256
+RUN --mount=type=bind,from=rpms,target=/run/artisan-rpms \
+    set -eux; \
+    test "$(cat /run/artisan-rpms/*.rpm | sha256sum | cut -d' ' -f1)" = "${RPMS_SHA256}"; \
+    dnf -y --setopt=install_weak_deps=False install /run/artisan-rpms/*.rpm; \
+    dnf clean all; \
+    rm -rf /var/cache/* /var/log/* /var/lib/dnf
+
+# What Hive needs from the host (install.sh does the same on other systems):
+# the gateway may reach workloads' published ports, and containers hardened
+# with their own user namespace get IDs from the "containers" range.
+RUN set -eux; \
+    semanage boolean --noreload --modify --on httpd_can_network_connect; \
+    for f in /etc/subuid /etc/subgid; do \
+      grep -q '^containers:' $f || echo 'containers:2147483647:2147483648' >> $f; \
+    done
+
+# Units, presets, sysusers, tmpfiles and vendor configuration come with the
+# artisan-os RPM above. Modes are explicit: a Windows checkout has none.
+COPY --chmod=0644 security/containers/policy.json /etc/containers/policy.json
+COPY --chmod=0644 security/containers/registries.d/artisan.yaml /etc/containers/registries.d/artisan.yaml
+COPY --chmod=0644 security/hardening/sysctl.d/90-artisan.conf /usr/lib/sysctl.d/90-artisan.conf
 
 RUN set -eux; \
     printf 'ARTISAN_OS_VERSION=%s\nARTISAN_ROCKY_VERSION=%s\nARTISAN_BUILD_TIME=%s\n' \

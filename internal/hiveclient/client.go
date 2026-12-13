@@ -25,6 +25,10 @@ import (
 // decommissioned node, or a used enrollment token).
 var ErrUnauthorized = errors.New("hive rejected the node credentials")
 
+// ErrUnavailable means this Hive did not answer, or could not: it is down, has
+// no etcd, or knows no leader. Another one may.
+var ErrUnavailable = errors.New("hive is unavailable")
+
 // Client is a Hive API client.
 type Client struct {
 	// BaseURL is e.g. https://hive.example:7480.
@@ -111,13 +115,15 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) (int,
 	}
 	resp, err := httpc.Do(req)
 	if err != nil {
-		return 0, fmt.Errorf("%s %s: %w", method, path, err)
+		return 0, fmt.Errorf("%w: %s %s: %w", ErrUnavailable, method, path, err)
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 		return resp.StatusCode, fmt.Errorf("%w: %s %s: %s", ErrUnauthorized, method, path, apiError(data))
+	case resp.StatusCode >= 500:
+		return resp.StatusCode, fmt.Errorf("%w: %s %s: %s: %s", ErrUnavailable, method, path, resp.Status, apiError(data))
 	case resp.StatusCode >= 300:
 		return resp.StatusCode, fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, apiError(data))
 	}
@@ -171,4 +177,53 @@ func (c *Client) Enroll(ctx context.Context, req v1alpha1.EnrollmentRequest) (v1
 	var resp v1alpha1.EnrollmentResponse
 	_, err := c.do(ctx, http.MethodPost, "/api/v1/os/enroll", req, &resp)
 	return resp, err
+}
+
+// Healthy reports whether the daemon's API answers.
+func (c *Client) Healthy(ctx context.Context) error {
+	_, err := c.do(ctx, http.MethodGet, "/healthz", nil, nil)
+	return err
+}
+
+// EnrolledNode is what Hive knows about an enrolled node's identity.
+type EnrolledNode struct {
+	Node      string `json:"node"`
+	MachineID string `json:"machine_id"`
+	PublicKey string `json:"public_key"`
+}
+
+// EnrolledNode returns a node's enrollment, or nil when it has none. It needs
+// an administrator's token.
+func (c *Client) EnrolledNode(ctx context.Context, node string) (*EnrolledNode, error) {
+	var n EnrolledNode
+	code, err := c.do(ctx, http.MethodGet, "/api/v1/os/nodes/"+url.PathEscape(node), nil, &n)
+	if code == http.StatusNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
+// Decommission revokes a node's identity. It needs an administrator's token.
+func (c *Client) Decommission(ctx context.Context, node string) error {
+	_, err := c.do(ctx, http.MethodDelete, "/api/v1/os/nodes/"+url.PathEscape(node), nil, nil)
+	return err
+}
+
+// CreateEnrollmentToken issues a one-time token that enrolls only node, in
+// role. It needs an administrator's token.
+func (c *Client) CreateEnrollmentToken(ctx context.Context, node string, role v1alpha1.NodeRole, ttl time.Duration) (string, error) {
+	var resp struct {
+		Token string `json:"token"`
+	}
+	req := map[string]string{"node": node, "role": string(role), "ttl": ttl.String()}
+	if _, err := c.do(ctx, http.MethodPost, "/api/v1/os/enrollment-tokens", req, &resp); err != nil {
+		return "", err
+	}
+	if resp.Token == "" {
+		return "", errors.New("hive returned no enrollment token")
+	}
+	return resp.Token, nil
 }

@@ -1,0 +1,12 @@
+[Unit]
+Description=Artisan OS refresh of the control-plane addresses
+
+# A calendar timer keeps running while the service's conditions are not met yet,
+# as on a node that has not joined. The delay spreads restarts of Hive.
+[Timer]
+OnBootSec=1min
+OnCalendar=*:0/5
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

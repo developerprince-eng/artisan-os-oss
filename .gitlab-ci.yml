@@ -20,7 +20,7 @@ go-test:
 shellcheck:
   stage: test
   image: docker.io/koalaman/shellcheck-alpine:stable
-  script: [shellcheck scripts/*.sh tests/kvm/*.sh]
+  script: [shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh]
 
 rpm:
   stage: package
@@ -33,8 +33,8 @@ os-image:
   stage: image
   tags: [podman]
   needs: [rpm]
-  script: [make os-image]
-  artifacts: { paths: [build/image.digest, build/base-provenance.json] }
+  script: [make base-image os-image]
+  artifacts: { paths: [build/image.digest, build/base-provenance.json, build/base-packages.txt] }
 
 evidence:
   stage: evidence

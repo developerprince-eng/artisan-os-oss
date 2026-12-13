@@ -2,11 +2,15 @@
 enable artisan-bootstrap.service
 enable artisan-host-broker.socket
 enable artisan-postboot-health.service
+enable artisan-control-plane.timer
 # Role services stay disabled until enrollment assigns a role.
 disable artisan-os-agent.service
 disable artisan-operator-supervisor.service
 disable podraft-daemon.service
 disable etcd.service
+disable nginx.service
 # Hive coordinates updates; nothing updates the host on a timer.
 disable bootc-fetch-apply-updates.timer
 disable dnf-makecache.timer
+# Firmware metadata comes from the internet; nodes do not fetch it on their own.
+disable fwupd-refresh.timer

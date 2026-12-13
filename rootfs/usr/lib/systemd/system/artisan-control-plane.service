@@ -1,0 +1,21 @@
+[Unit]
+Description=Artisan OS refresh of the control-plane addresses
+Documentation=file:///usr/share/doc/artisan-os/README.md
+Wants=network-online.target
+After=network-online.target artisan-bootstrap.service etcd.service
+ConditionPathExists=/var/lib/artisan/enrollment.json
+ConditionPathExists=/etc/artisan/cluster.env
+ConditionPathExists=!/var/lib/artisan/quarantine.json
+StartLimitIntervalSec=0
+
+# Asks etcd for its voters, tells the OS agent and, on workers, the Hive daemon
+# (ADR 0004). An etcd that does not answer changes nothing and is asked again.
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/artisan-bootstrap refresh-control-plane
+Restart=on-failure
+RestartSec=60s
+TimeoutStartSec=5min
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

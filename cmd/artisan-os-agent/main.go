@@ -15,6 +15,7 @@ import (
 	"artisan-os/internal/agent"
 	"artisan-os/internal/bootstrap"
 	"artisan-os/internal/broker"
+	"artisan-os/internal/cluster"
 	"artisan-os/internal/config"
 	"artisan-os/internal/diskfree"
 	"artisan-os/internal/fsutil"
@@ -27,7 +28,7 @@ import (
 var version = "dev"
 
 func main() {
-	once := flag.Bool("once", false, "Run a single reconcile pass and exit")
+	report := flag.Bool("report", false, "Report the node's status once, without executing anything, and exit")
 	showVersion := flag.Bool("version", false, "Print the version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -35,12 +36,12 @@ func main() {
 		return
 	}
 	log.SetFlags(0)
-	if err := run(*once); err != nil {
+	if err := run(*report); err != nil {
 		log.Fatalf("artisan-os-agent: %v", err)
 	}
 }
 
-func run(once bool) error {
+func run(reportOnly bool) error {
 	cfg := config.DefaultAgent()
 	if _, err := config.Load("os-agent.json", &cfg); err != nil {
 		return err
@@ -49,22 +50,28 @@ func run(once bool) error {
 	if err := fsutil.ReadJSON(bootstrap.DefaultStateDir+"/enrollment.json", &enrolled); err != nil {
 		return fmt.Errorf("node is not enrolled (run artisan-bootstrap first): %w", err)
 	}
-	hiveURL := cfg.HiveURL
-	if hiveURL == "" {
-		hiveURL = enrolled.HiveURL
+	// Unless configured otherwise, use the cluster this node enrolled with,
+	// under the same trust settings.
+	urls := func() []string { return []string{cfg.HiveURL} }
+	if cfg.HiveURL == "" {
+		cfg.CAFile, cfg.AllowInsecure = enrolled.CAFile, enrolled.AllowInsecure
+		urls = func() []string { return hiveURLs(bootstrap.DefaultStateDir, enrolled.HiveURL) }
 	}
-	hive, err := hiveclient.New(hiveclient.Options{
-		BaseURL: hiveURL, TokenFile: cfg.TokenFile, CAFile: cfg.CAFile, AllowInsecure: cfg.AllowInsecure,
-	})
-	if err != nil {
-		return err
+	// Fail at the start, not in every pass, when the settings cannot work.
+	options := hiveclient.Options{TokenFile: cfg.TokenFile, CAFile: cfg.CAFile, AllowInsecure: cfg.AllowInsecure}
+	for _, u := range urls() {
+		o := options
+		o.BaseURL = u
+		if _, err := hiveclient.New(o); err != nil {
+			return err
+		}
 	}
 	info := hostinfo.Reader{Root: "/"}
 	a := &agent.Agent{
 		Node:          enrolled.Node,
 		Version:       version,
 		Host:          broker.Client{Socket: cfg.BrokerSocket},
-		Hive:          hive,
+		Hive:          &hiveclient.Failover{URLs: urls, Options: options},
 		Journal:       journal.Journal{Path: cfg.JournalPath},
 		Info:          info,
 		Health:        health.Checker{Config: cfg.Health, Info: info},
@@ -76,10 +83,19 @@ func run(once bool) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if once {
-		return a.Reconcile(ctx)
+	if reportOnly {
+		return a.ReportOnly(ctx)
 	}
 	log.Printf("artisan-os-agent %s: reconciling node %s every %s", version, enrolled.Node, cfg.Interval.Duration)
 	a.Run(ctx, cfg.Interval.Duration)
 	return nil
+}
+
+// hiveURLs are the cluster's Hives: those artisan-control-plane.timer found, or
+// the one the node enrolled with until then.
+func hiveURLs(stateDir, enrolled string) []string {
+	if c, err := cluster.LoadControlPlane(stateDir); err == nil && len(c.HiveURLs) > 0 {
+		return c.HiveURLs
+	}
+	return []string{enrolled}
 }

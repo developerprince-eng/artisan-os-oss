@@ -4,15 +4,21 @@ Documentation=file:///usr/share/doc/artisan-os/README.md
 After=artisan-os-agent.service podraft-daemon.service
 Wants=artisan-os-agent.service
 ConditionPathExists=/var/lib/artisan/enrollment.json
+StartLimitIntervalSec=900
+StartLimitBurst=20
 
-# One immediate reconcile pass after boot so Hive sees the booted digest,
-# boot ID and health gates without waiting for the agent's interval. Hive,
-# not this unit, decides whether the node may be uncordoned.
+# One immediate report after boot so Hive sees the booted digest, boot ID and
+# health gates without waiting for the agent's interval. It only reports: the
+# agent alone executes maintenance. Hive, not this unit, decides whether the
+# node may be uncordoned. It retries because Hive may have no leader yet: a
+# cluster with one control-plane node has none while that node boots.
 [Service]
 Type=oneshot
 User=artisan-os-agent
 Group=artisan-os-agent
-ExecStart=/usr/bin/artisan-os-agent --once
+ExecStart=/usr/bin/artisan-os-agent --report
+Restart=on-failure
+RestartSec=15
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

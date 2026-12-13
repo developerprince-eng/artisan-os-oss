@@ -6,7 +6,7 @@ GO ?= go
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BINARIES := artisan-bootstrap artisan-host-broker artisan-os-agent
 
-.PHONY: all build test vet lint coverage verify-base rpm os-image sbom scan sign qcow2 installer metadata test-kvm promote clean
+.PHONY: all build test vet lint coverage base-image verify-base rpm os-image sbom scan sign qcow2 installer metadata test-kvm promote clean
 
 all: test build
 
@@ -27,38 +27,41 @@ coverage:
 	$(GO) tool cover -func=build/coverage.out | tail -n1
 
 lint:
-	shellcheck scripts/*.sh tests/kvm/*.sh
+	shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh
 
 verify-base:          ## Verify provenance, architecture, bootc label and digest
-	scripts/verify-base.sh
+	bash scripts/verify-base.sh
+
+base-image:           ## Compose the Rocky 10 bootable base (rootful podman)
+	bash scripts/build-base.sh
 
 rpm:                  ## Build (and sign) the Artisan host RPM
-	scripts/build-rpms.sh
+	bash scripts/build-rpms.sh
 
 os-image: verify-base ## Build the bootable OCI candidate from pinned inputs
-	scripts/build-image.sh
+	bash scripts/build-image.sh
 
 sbom:
-	scripts/sbom-scan-sign.sh sbom
+	bash scripts/sbom-scan-sign.sh sbom
 scan:
-	scripts/sbom-scan-sign.sh scan
+	bash scripts/sbom-scan-sign.sh scan
 sign:
-	scripts/sbom-scan-sign.sh sign
+	bash scripts/sbom-scan-sign.sh sign
 
 qcow2:                ## QCOW2 through the pinned image-builder adapter
-	scripts/disk-image.sh qcow2
+	bash scripts/disk-image.sh qcow2
 
 installer:            ## Installer ISO (bootc installer image type)
-	scripts/disk-image.sh iso
+	bash scripts/disk-image.sh iso
 
 metadata:
-	scripts/release-metadata.sh
+	bash scripts/release-metadata.sh
 
 test-kvm:             ## Boot, enroll, upgrade and roll back real VMs
-	tests/kvm/run.sh
+	bash tests/kvm/run.sh
 
 promote:              ## Promote the tested digest (CHANNEL=canary|stable) without rebuilding
-	scripts/promote.sh $(CHANNEL)
+	bash scripts/promote.sh $(CHANNEL)
 
 clean:
 	rm -rf build

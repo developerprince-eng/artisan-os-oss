@@ -1,0 +1,34 @@
+# Artisan bootable base: a Rocky Linux 10 bootc base image composed from
+# Rocky's own packages (ADR 0001, gate G0 route b).
+#
+# Rocky publishes no bootc base image, but Rocky 10 ships the whole stack
+# (bootc, ostree, rpm-ostree, bootupd, composefs). This runs the upstream
+# base-image compose tool and manifests (RECIPE_IMAGE, pinned by digest)
+# inside a Rocky container (ROCKY_IMAGE, pinned by digest), so:
+#   * every package comes from the Rocky repositories, GPG-verified by dnf;
+#   * only the layout recipe (text manifests and one script) is upstream's.
+#
+# Build with `make base-image`: rpm-ostree needs extra privileges that the
+# wrapper passes to podman.
+ARG ROCKY_IMAGE
+ARG RECIPE_IMAGE
+
+FROM ${RECIPE_IMAGE} AS recipe
+
+FROM ${ROCKY_IMAGE} AS builder
+RUN dnf -y --setopt=install_weak_deps=False install \
+      rpm-ostree ostree bootc python3 selinux-policy-targeted && dnf clean all
+COPY --from=recipe /usr/share/doc/bootc-base-imagectl/manifests /usr/share/doc/bootc-base-imagectl/manifests
+COPY --from=recipe /usr/libexec/bootc-base-imagectl /usr/libexec/bootc-base-imagectl
+COPY artisan-base.yaml /usr/share/doc/bootc-base-imagectl/manifests/artisan-base.yaml
+RUN /usr/libexec/bootc-base-imagectl build-rootfs --manifest=artisan-base /target-rootfs
+
+FROM scratch
+COPY --from=builder /target-rootfs/ /
+LABEL containers.bootc="1" \
+      ostree.bootable="1" \
+      org.opencontainers.image.title="Artisan OS base (Rocky Linux 10)" \
+      org.opencontainers.image.vendor="DeveloperPrince"
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+RUN bootc container lint

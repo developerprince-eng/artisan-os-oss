@@ -361,6 +361,26 @@ func TestErrorsPropagate(t *testing.T) {
 	}
 }
 
+func TestReportOnlyNeverActsOrWrites(t *testing.T) {
+	f := newFixture()
+	f.j.state.Current = &journal.Entry{OperationID: "op-act", Action: v1alpha1.ActionActivate, TargetImage: refB, Phase: journal.PhaseRebootIssued, BootIDBefore: "boot-0"}
+	f.host.slots.Booted.Digest = digB
+	f.hive.req = request("op-next", v1alpha1.ActionStage, 1)
+	if err := f.a.ReportOnly(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if lo := f.hive.last().LastOperation; lo == nil || lo.State != v1alpha1.OperationSucceeded {
+		t.Fatalf("last op = %+v", lo)
+	}
+	if f.j.saves != 0 || f.host.staged != 0 || f.host.reboots != 0 {
+		t.Fatalf("saves=%d staged=%d reboots=%d", f.j.saves, f.host.staged, f.host.reboots)
+	}
+	f.host.inspectErr = errors.New("broker down")
+	if err := f.a.ReportOnly(context.Background()); err == nil {
+		t.Fatal("want inspect error")
+	}
+}
+
 func TestRunStopsOnCancel(t *testing.T) {
 	f := newFixture()
 	ctx, cancel := context.WithCancel(context.Background())

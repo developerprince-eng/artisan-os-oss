@@ -72,7 +72,11 @@ type Enrollment struct {
 	MachineID      string            `json:"machine_id"`
 	PublicKey      string            `json:"public_key"`
 	HiveURL        string            `json:"hive_url"`
-	EnrolledAt     time.Time         `json:"enrolled_at"`
+	// CAFile and AllowInsecure are the trust settings enrollment used; the
+	// OS agent reaches the same Hive with the same settings.
+	CAFile        string    `json:"ca_file,omitempty"`
+	AllowInsecure bool      `json:"allow_insecure,omitempty"`
+	EnrolledAt    time.Time `json:"enrolled_at"`
 }
 
 // Quarantine records why the node was quarantined.
@@ -91,6 +95,20 @@ type Bootstrapper struct {
 	Hive      Enroller
 	Systemd   Systemd
 	Info      HostInfo
+	// CAFile and AllowInsecure are recorded in the enrollment for the agent.
+	CAFile        string
+	AllowInsecure bool
+	// Token is the enrollment token when it did not come in TokenFile.
+	Token string
+	// Interactive means an operator is watching (create-cluster): failures are
+	// returned instead of quarantining the node.
+	Interactive bool
+	// ShareToken gives the unprivileged OS agent read access to the node
+	// token. It runs before any service starts; nil skips it.
+	ShareToken func(path string) error
+	// BeforeServices runs on an enrolled node before its services start. Its
+	// errors are retried on the next start; nil skips it.
+	BeforeServices func(ctx context.Context, e Enrollment) error
 	// RoleUnits maps each role to the units it enables; they ship disabled
 	// in the image.
 	RoleUnits map[v1alpha1.NodeRole][]string
@@ -106,12 +124,13 @@ type Bootstrapper struct {
 	Now            func() time.Time
 }
 
-// DefaultRoleUnits are the role services of the stock image.
+// DefaultRoleUnits are the role services of the stock image. NGINX is the
+// gateway podraft-daemon configures on nodes that run workloads.
 var DefaultRoleUnits = map[v1alpha1.NodeRole][]string{
 	v1alpha1.RoleControlPlane: {"etcd.service", "podraft-daemon.service", "artisan-os-agent.service"},
-	v1alpha1.RoleWorker:       {"podraft-daemon.service", "artisan-os-agent.service"},
-	v1alpha1.RoleCombined:     {"etcd.service", "podraft-daemon.service", "artisan-os-agent.service"},
-	v1alpha1.RoleOperator:     {"podraft-daemon.service", "artisan-os-agent.service", "artisan-operator-supervisor.service"},
+	v1alpha1.RoleWorker:       {"nginx.service", "podraft-daemon.service", "artisan-os-agent.service"},
+	v1alpha1.RoleCombined:     {"etcd.service", "nginx.service", "podraft-daemon.service", "artisan-os-agent.service"},
+	v1alpha1.RoleOperator:     {"nginx.service", "podraft-daemon.service", "artisan-os-agent.service", "artisan-operator-supervisor.service"},
 }
 
 func (b *Bootstrapper) now() time.Time {
@@ -176,6 +195,9 @@ func (b *Bootstrapper) Quarantined() (Quarantine, bool) {
 }
 
 func (b *Bootstrapper) quarantine(reason string) error {
+	if b.Interactive {
+		return errors.New(reason)
+	}
 	_ = fsutil.WriteJSONAtomic(b.path(quarantineFile), Quarantine{Reason: reason, At: b.now()}, 0o600)
 	return fmt.Errorf("%w: %s", ErrQuarantined, reason)
 }
@@ -205,6 +227,16 @@ func (b *Bootstrapper) Run(ctx context.Context) (Enrollment, error) {
 		return Enrollment{}, err
 	}
 
+	if b.ShareToken != nil {
+		if err := b.ShareToken(b.path(tokenFile)); err != nil {
+			return e, fmt.Errorf("share node token with the OS agent: %w", err)
+		}
+	}
+	if b.BeforeServices != nil {
+		if err := b.BeforeServices(ctx, e); err != nil {
+			return e, err
+		}
+	}
 	units := append([]string(nil), b.roleUnits(e.Role)...)
 	sort.Strings(units)
 	if len(units) > 0 && b.Systemd != nil {
@@ -246,22 +278,27 @@ func (b *Bootstrapper) verify(e Enrollment) error {
 }
 
 func (b *Bootstrapper) enroll(ctx context.Context) (Enrollment, error) {
-	raw, err := os.ReadFile(b.TokenFile)
-	if err != nil {
-		return Enrollment{}, fmt.Errorf("node is not enrolled and has no enrollment token at %s: %w", b.TokenFile, err)
+	token := b.Token
+	if token == "" {
+		raw, err := os.ReadFile(b.TokenFile)
+		if err != nil {
+			return Enrollment{}, fmt.Errorf("node is not enrolled and has no enrollment token at %s: %w", b.TokenFile, err)
+		}
+		token = strings.TrimSpace(string(raw))
 	}
-	token := strings.TrimSpace(string(raw))
 	mid, err := b.Info.MachineID()
 	if err != nil {
 		return Enrollment{}, err
 	}
-	pub, err := b.ensureKey()
+	pub, err := b.EnsureKey()
 	if err != nil {
 		return Enrollment{}, err
 	}
+	// "localhost" is the hostname of a machine nobody has named yet. Offering
+	// it to Hive would get the node refused and quarantined, so wait for a name.
 	node := b.Node
-	if node == "" {
-		return Enrollment{}, errors.New("node name is not configured")
+	if node == "" || node == "localhost" {
+		return Enrollment{}, errors.New("node has no name yet (will retry): set the hostname, or \"node\" in bootstrap.json")
 	}
 	req := v1alpha1.EnrollmentRequest{
 		APIVersion: v1alpha1.APIVersion, Token: token, Node: node, MachineID: mid,
@@ -287,15 +324,14 @@ func (b *Bootstrapper) enroll(ctx context.Context) (Enrollment, error) {
 	if err := fsutil.WriteFileAtomic(b.path(tokenFile), []byte(resp.Token+"\n"), 0o640); err != nil {
 		return Enrollment{}, err
 	}
-	env := fmt.Sprintf("PODRAFT_NODE_ID=%s\nARTISAN_NODE_ROLE=%s\n", node, resp.Role)
 	if b.NodeEnv != "" {
-		if err := fsutil.WriteFileAtomic(b.NodeEnv, []byte(env), 0o644); err != nil {
+		if err := WriteNodeEnv(b.NodeEnv, node, resp.Role); err != nil {
 			return Enrollment{}, err
 		}
 	}
 	e := Enrollment{
 		APIVersion: v1alpha1.APIVersion, Node: node, Role: resp.Role, ServiceAccount: resp.ServiceAccount,
-		MachineID: mid, PublicKey: pub, HiveURL: b.HiveURL, EnrolledAt: resp.EnrolledAt,
+		MachineID: mid, PublicKey: pub, HiveURL: b.HiveURL, CAFile: b.CAFile, AllowInsecure: b.AllowInsecure, EnrolledAt: resp.EnrolledAt,
 	}
 	// Readable by the unprivileged agent: it holds no secret.
 	if err := fsutil.WriteJSONAtomic(b.path(enrollmentFile), e, 0o644); err != nil {
@@ -306,6 +342,19 @@ func (b *Bootstrapper) enroll(ctx context.Context) (Enrollment, error) {
 	return e, nil
 }
 
+// WriteNodeEnv writes the node ID and role that etcd and the Hive daemon read.
+func WriteNodeEnv(path, node string, role v1alpha1.NodeRole) error {
+	return fsutil.WriteFileAtomic(path, fmt.Appendf(nil, "PODRAFT_NODE_ID=%s\nARTISAN_NODE_ROLE=%s\n", node, role), 0o644)
+}
+
+// LoadEnrollment returns the stored enrollment; a node without one returns an
+// error that satisfies errors.Is(err, os.ErrNotExist).
+func LoadEnrollment(stateDir string) (Enrollment, error) {
+	var e Enrollment
+	err := fsutil.ReadJSON(filepath.Join(stateDir, enrollmentFile), &e)
+	return e, err
+}
+
 func isAuthError(err error) bool { return errors.Is(err, ErrUnauthorized) }
 
 // ErrUnauthorized is what an Enroller wraps when Hive refuses the token
@@ -313,9 +362,10 @@ func isAuthError(err error) bool { return errors.Is(err, ErrUnauthorized) }
 // quarantines the node; any other error is retried on the next start.
 var ErrUnauthorized = errors.New("enrollment unauthorized")
 
-// ensureKey loads or creates the node's ed25519 key. Reusing a key left by
+// EnsureKey loads or creates the node's ed25519 key and returns the public
+// half. Reusing a key left by
 // an interrupted enrollment keeps the identity stable.
-func (b *Bootstrapper) ensureKey() (string, error) {
+func (b *Bootstrapper) EnsureKey() (string, error) {
 	if pub, err := loadPublicKey(b.path(pubFile)); err == nil {
 		if _, err := os.Stat(b.path(keyFile)); err == nil {
 			return pub, nil

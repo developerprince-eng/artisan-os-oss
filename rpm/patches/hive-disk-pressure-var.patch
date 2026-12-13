@@ -1,0 +1,65 @@
+Measure DiskPressure on /var instead of /.
+
+On a bootc host / is a read-only composefs image that always reports 0% free,
+so Hive tainted every Artisan OS node podraft.io/disk-pressure:NoSchedule and
+never placed a workload on it. Carried here until the pinned HIVE_REF in
+manifests/components.env contains the change; then drop this patch.
+
+diff --git a/docs/node-management.md b/docs/node-management.md
+index ebbde3c..1f6aba0 100644
+--- a/docs/node-management.md
++++ b/docs/node-management.md
+@@ -51,7 +51,7 @@ Each heartbeat publishes the fields that make up a Kubernetes node's `.status`:
+ |---|---|---|
+ | `Ready` | The agent is running and publishing heartbeats. A node whose heartbeat lease has expired is `Unknown`. | — |
+ | `MemoryPressure` | Available memory (`MemAvailable`, else `MemFree`) is below 100 MB | `memory.available<100Mi` |
+-| `DiskPressure` | Less than 10% free on the filesystem holding `/` | `nodefs.available<10%` |
++| `DiskPressure` | Less than 10% free on the filesystem holding `/var` | `nodefs.available<10%` |
+ | `PIDPressure` | Fewer than 5% of `kernel.pid_max` PIDs are free | — |
+ 
+ If a measurement can't be taken, the condition reports `Unknown` with a reason such as `DiskStatsUnavailable`. A condition's `last_transition_time` only changes when its status changes, as in Kubernetes.
+@@ -261,5 +261,5 @@ Where Podraft differs:
+ 
+ - **Eviction moves workloads.** There are no ReplicaSets to recreate an evicted pod, so the leader moves a workload in a single transaction and never removes it without a destination.
+ - **No `tolerationSeconds`.** Health-based eviction uses the single cluster-wide `--node-eviction-timeout`; administrator `NoExecute` taints evict immediately.
+-- **Disk pressure** is measured on `/` and only on Linux; other platforms report `DiskPressure=Unknown`.
++- **Disk pressure** is measured on `/var` (not `/`, which is a read-only image on bootc hosts) and only on Linux; other platforms report `DiskPressure=Unknown`.
+ - **Node deletion** removes the spec and status. A node whose agent is still running re-registers on its next heartbeat, as in Kubernetes.
+diff --git a/pkg/node/probe.go b/pkg/node/probe.go
+index ecdc043..4b68edd 100644
+--- a/pkg/node/probe.go
++++ b/pkg/node/probe.go
+@@ -68,12 +68,18 @@ type Probe struct {
+ 	previous map[types.NodeConditionType]types.NodeCondition
+ }
+ 
++// DefaultDiskPath is the filesystem DiskPressure measures: the one holding
++// container storage, etcd and logs. It is not "/", which on an image-based
++// host (bootc, ostree with composefs) is a small read-only image that always
++// reports 0% free and would taint every such node.
++const DefaultDiskPath = "/var"
++
+ // NewProbe returns a probe reading the real host.
+ func NewProbe() *Probe {
+ 	return &Probe{
+ 		ProcRoot:       "/proc",
+ 		OSReleasePath:  "/etc/os-release",
+-		DiskPath:       "/",
++		DiskPath:       DefaultDiskPath,
+ 		Hostname:       os.Hostname,
+ 		InterfaceAddrs: net.InterfaceAddrs,
+ 		DiskUsage:      statDisk,
+diff --git a/pkg/node/probe_test.go b/pkg/node/probe_test.go
+index bb5cb0b..d4cf430 100644
+--- a/pkg/node/probe_test.go
++++ b/pkg/node/probe_test.go
+@@ -90,6 +90,9 @@ func TestNewProbe_Defaults(t *testing.T) {
+ 	if p.ProcRoot != "/proc" || p.MaxContainers != DefaultMaxContainers || p.Thresholds.MemoryAvailableMB != DefaultMemoryAvailableMB {
+ 		t.Errorf("NewProbe() = %+v", p)
+ 	}
++	if p.DiskPath != "/var" {
++		t.Errorf("DiskPath = %q, want /var: / is always full on image-based hosts", p.DiskPath)
++	}
+ 	if p.Hostname == nil || p.InterfaceAddrs == nil || p.DiskUsage == nil || p.NumCPU == nil {
+ 		t.Error("NewProbe() left host functions unset")
+ 	}

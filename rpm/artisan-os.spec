@@ -1,4 +1,5 @@
-%global goipath artisan-os
+# The Go binaries are stripped at link time; there is nothing to split out.
+%global debug_package %{nil}
 %{!?version: %global version 0.0.0}
 %{!?source_revision: %global source_revision unknown}
 
@@ -14,7 +15,6 @@ BuildRequires:  golang >= 1.24
 BuildRequires:  systemd-rpm-macros
 Requires:       bootc
 Requires:       systemd
-Requires(pre):  shadow-utils
 %{?systemd_requires}
 
 %description
@@ -44,16 +44,14 @@ install -Dm0644 rootfs/usr/lib/systemd/system-preset/80-artisan.preset %{buildro
 install -Dm0644 rootfs/usr/lib/sysusers.d/artisan.conf %{buildroot}%{_sysusersdir}/artisan.conf
 install -Dm0644 rootfs/usr/lib/tmpfiles.d/artisan.conf %{buildroot}%{_tmpfilesdir}/artisan.conf
 install -Dm0644 -t %{buildroot}%{_prefix}/lib/artisan rootfs/usr/lib/artisan/*.json
+install -Dm0644 rootfs/usr/lib/systemd/journald.conf.d/50-artisan.conf %{buildroot}%{_prefix}/lib/systemd/journald.conf.d/50-artisan.conf
 install -Dm0644 README.md %{buildroot}%{_docdir}/%{name}/README.md
 
-%pre
-%sysusers_create_compat rootfs/usr/lib/sysusers.d/artisan.conf
-
 %post
-%systemd_post artisan-bootstrap.service artisan-host-broker.socket artisan-os-agent.service artisan-postboot-health.service
+%systemd_post artisan-bootstrap.service artisan-host-broker.socket artisan-os-agent.service artisan-postboot-health.service artisan-control-plane.timer
 
 %preun
-%systemd_preun artisan-os-agent.service artisan-host-broker.socket artisan-host-broker.service
+%systemd_preun artisan-control-plane.timer artisan-os-agent.service artisan-host-broker.socket artisan-host-broker.service
 
 %files
 %{_bindir}/artisan-*
@@ -62,7 +60,8 @@ install -Dm0644 README.md %{buildroot}%{_docdir}/%{name}/README.md
 %{_sysusersdir}/artisan.conf
 %{_tmpfilesdir}/artisan.conf
 %dir %{_prefix}/lib/artisan
-%config(noreplace) %{_prefix}/lib/artisan/*.json
+%{_prefix}/lib/artisan/*.json
+%{_prefix}/lib/systemd/journald.conf.d/50-artisan.conf
 %doc %{_docdir}/%{name}/README.md
 
 %changelog
