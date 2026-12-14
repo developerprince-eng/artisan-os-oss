@@ -100,10 +100,12 @@ stop_guest
 check "and leaves the disk alone" "$(qemu-img map --output=json "$LAB/idle.qcow2" | jq '[.[] | select(.data)] | length')" '^0$'
 
 # ── ISO, with answers ────────────────────────────────────────────────────────
-mkdir "$LAB/iso" "$LAB/ks"
-mount -o ro,loop "$ISO" "$LAB/iso" && cp "$LAB/iso/images/pxeboot/"{vmlinuz,initrd.img} "$LAB/"
-label="$(grep -om1 'inst.stage2=[^ ]*' "$LAB/iso/EFI/BOOT/grub.cfg")"
-umount "$LAB/iso"
+mkdir "$LAB/ks"
+# Read, not mounted: a container may not see a loop device made after it started.
+iso_file() { isoinfo -R -i "$ISO" -x "$1"; }
+for f in vmlinuz initrd.img; do iso_file "/images/pxeboot/$f" >"$LAB/$f"; done
+label="$(grep -om1 'inst.stage2=[^ ]*' < <(iso_file /EFI/BOOT/grub.cfg))"
+[[ -s "$LAB/vmlinuz" && -s "$LAB/initrd.img" && -n "$label" ]] || { echo "cannot read the installer's kernel from $ISO" >&2; exit 1; }
 cat >"$LAB/ks/ks.cfg" <<KS
 %include /run/install/repo/osbuild-base.ks
 text
