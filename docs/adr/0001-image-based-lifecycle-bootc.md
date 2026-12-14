@@ -54,8 +54,7 @@ upstream request for official images was unanswered when checked.
     `manifests/components.env`. We own their security updates.
   - `/` is a read-only composefs image that always reports 0% free. Anything
     that measures free space on `/` is wrong here: Hive did, and tainted every
-    node `disk-pressure`. `rpm/patches/hive-disk-pressure-var.patch` makes it
-    measure `/var` until Hive itself does.
+    node `disk-pressure`. It measures `/var` since commit `bf370fd`.
   - cloud-init on Rocky prefers the FQDN, so user data with only `hostname`
     leaves the machine called `localhost`. Bootstrap waits for a real name.
   - Signature lookup (`registries.d`) uses the *physical* pull location, so a

@@ -6,7 +6,7 @@ GO ?= go
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BINARIES := artisan-bootstrap artisan-host-broker artisan-os-agent
 
-.PHONY: all build test vet lint coverage base-image verify-base rpm os-image sbom scan sign qcow2 installer metadata test-kvm promote clean
+.PHONY: all build test vet lint coverage base-image verify-base rpm os-image sbom scan sign qcow2 installer metadata test-disks test-kvm dist publish-gitlab publish-github promote clean
 
 all: test build
 
@@ -51,11 +51,23 @@ sign:
 qcow2:                ## QCOW2 through the pinned image-builder adapter
 	bash scripts/disk-image.sh qcow2
 
-installer:            ## Installer ISO (bootc installer image type)
+installer:            ## Installer ISO that asks for the disk and the users
 	bash scripts/disk-image.sh iso
 
 metadata:
 	bash scripts/release-metadata.sh
+
+test-disks:           ## Boot the QCOW2, and install from the ISO, in VMs
+	bash tests/kvm/disk-images.sh
+
+dist:                 ## Collect the image, QCOW2 and ISO with checksums
+	bash scripts/publish.sh dist
+
+publish-gitlab:       ## Upload build/dist to the GitLab package registry
+	bash scripts/publish.sh gitlab
+
+publish-github:       ## Push build/dist to GitHub Packages (ghcr.io)
+	bash scripts/publish.sh github
 
 test-kvm:             ## Boot, enroll, upgrade and roll back real VMs
 	bash tests/kvm/run.sh

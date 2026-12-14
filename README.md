@@ -51,7 +51,7 @@ manifests/         pinned base digest, packages, Hive and etcd versions, compati
 rootfs/            image-owned units, presets, sysusers, tmpfiles, vendor config
 security/          image trust policy, registries.d, sysctl hardening, vuln gate, SELinux plan
 installer/         bootc kickstart (explicit target disk) and conventional fallback
-rpm/               specs for artisan-os, artisan-hive and artisan-etcd; patches/ for Hive
+rpm/               specs for artisan-os, artisan-hive and artisan-etcd
 scripts/           build wrappers behind the Makefile contract
 tests/kvm/         KVM validation harness (blueprint §10)
 docs/              ADRs and runbooks
@@ -65,7 +65,10 @@ make build             # linux binaries in build/bin
 make base-image        # compose the Rocky 10 bootable base (rootful podman)
 make rpm os-image      # the three RPMs built on Rocky, then the bootable OCI candidate
 make sbom scan sign    # SBOM (SPDX), vulnerability gate, cosign signature + attestations
-make qcow2 installer   # unified image-builder (bootc-image-builder is deprecated)
+make qcow2 installer   # QCOW2 and installer ISO (unified image-builder, rootful podman)
+make test-disks        # boot the QCOW2 and install from the ISO in VMs
+make dist              # collect image, QCOW2 and ISO with checksums in build/dist
+make publish-gitlab publish-github   # upload build/dist (see scripts/publish.sh)
 make metadata          # release.json (blueprint §4.3)
 make test-kvm          # boot, enroll, upgrade and roll back real VMs
 make promote CHANNEL=canary   # same digest, no rebuild; registers it with Hive
@@ -83,12 +86,33 @@ PUSH=0 make os-image
 `make rpm` also builds the Hive daemon from the commit pinned in
 `manifests/components.env` (set `HIVE_SOURCE=/path/to/hive` to use a local
 clone instead of fetching it) and packages the upstream etcd release after
-checking its SHA-256. To move Hive forward, change `HIVE_REF` there and drop
-any `rpm/patches/hive-*.patch` the new commit already contains.
+checking its SHA-256. To move Hive forward, change `HIVE_REF` there.
 
 Every image target reads pinned inputs from `manifests/base.env` and refuses
 placeholders and floating tags. Tags are discovery pointers only; rollouts
 always use the digest in the release metadata.
+
+## Published images
+
+[.gitlab-ci.yml](.gitlab-ci.yml) builds the bootable image, the QCOW2 and the
+installer ISO for every push to `main` (channel `latest`) and every tag `vX.Y.Z`,
+and publishes them. Its header lists the runner, permissions and variables it
+needs.
+
+| | GitLab | GitHub |
+| --- | --- | --- |
+| Bootable image | `artisan-os-*.oci.tar` in the package; the container registry if the project has one | `ghcr.io/developerprince-eng/artisan-os:latest` |
+| QCOW2, ISO | package `artisan-os/latest` | `ghcr.io/developerprince-eng/artisan-os/qcow2:latest`, `…/iso:latest` (`podman artifact pull`, then `podman artifact extract`) |
+
+* **QCOW2**: import it in a hypervisor (UEFI) with cloud-init user data that
+  creates a user. It has no login of its own.
+* **ISO**: boot it (UEFI). It asks for the disk, the root password and a user, and
+  erases nothing before you begin the installation. Create a user or set the root
+  password: without either nobody can log in.
+
+Then [create a cluster or join one](docs/runbooks/enrollment.md). These images
+are unsigned, and installed machines look for updates at
+`host18.example.internal/artisan/os`, which only exists where you provide it.
 
 ## Filesystem contract
 
@@ -141,7 +165,7 @@ from the same image in containers, from a clean install (23 checks):
   node stays cordoned for review.
 
 [tests/kvm/cluster](tests/kvm/cluster/run.sh), two guests and no other Hive, TLS
-throughout, from a clean install on 2026-12-13 (48 checks):
+throughout, from a clean install on 2026-12-14 (48 checks):
 
 * nothing happens until an operator acts, and `create-cluster` refuses a wrong
   host name, a foreign address and a node provisioned to join;
@@ -154,16 +178,24 @@ throughout, from a clean install on 2026-12-13 (48 checks):
 * both nodes come back healthy from a reboot, with the same identities.
 
 [tests/kvm/cluster/grow.sh](tests/kvm/cluster/grow.sh), four guests, from a
-clean install on 2026-12-13 (68 checks):
+clean install on 2026-12-14 (68 checks):
 
 * a cluster with one worker grows to three etcd members; the worker's container
   keeps running and every node learns the new addresses;
 * a refused token stops a node before it touches etcd, and a node that loses
   power halfway through joining finishes by itself;
 * with the first node's power cut, Hive takes changes, the worker starts a new
-  container (81 seconds after the cut) and survives a reboot, and every OS agent
+  container (82 seconds after the cut) and survives a reboot, and every OS agent
   reports to another Hive;
 * the first node comes back as the same etcd member.
+
+[tests/kvm/disk-images.sh](tests/kvm/disk-images.sh), one guest at a time,
+18 checks on 2026-12-14:
+
+* the QCOW2 boots with cloud-init and its root grows with the disk;
+* the ISO, booted and left alone, waits and leaves the disk untouched;
+* a machine installed from the ISO boots into Artisan OS, with SELinux enforcing
+  and no failed units.
 
 ## What is not verified yet
 
@@ -173,8 +205,8 @@ clean install on 2026-12-13 (68 checks):
   rollout across three members is untested.
 * Certificate renewal (node certificates last two years) and etcd backup: neither
   exists yet.
-* Secure Boot, the installer ISO, bare metal, aarch64, and the default xfs root.
-* `make sbom scan sign qcow2 installer metadata promote`, the three-node suite
-  in `tests/kvm/run.sh` and the GitLab pipeline.
+* Secure Boot, bare metal, aarch64, and an xfs root.
+* `make sbom scan sign metadata promote`, the three-node suite in
+  `tests/kvm/run.sh`, and the signed release path of the GitLab pipeline.
 * Release signing: the RPMs are unsigned and the image ships no release key yet
   (`/etc/pki/containers/artisan-release.pub`), so it trusts no Artisan image.

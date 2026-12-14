@@ -1,0 +1,12 @@
+# image-builder customizations of the installer ISO. Without this kickstart the
+# default one erases every disk without asking, locks root and creates no user.
+# Leaving the disk, the root password and the users out makes Anaconda ask.
+[customizations.installer.kickstart]
+contents = """
+text
+lang en_US.UTF-8
+keyboard us
+timezone UTC --utc
+network --device=link --bootproto=dhcp --onboot=on --activate
+reboot --eject
+"""

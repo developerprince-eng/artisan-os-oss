@@ -34,7 +34,10 @@ archive "$ROOT" "$tree" "artisan-os-$OS_VERSION" "$sources/artisan-os-$OS_VERSIO
 for spec in artisan-os artisan-hive artisan-etcd; do
   git -C "$ROOT" show "$tree:rpm/$spec.spec" >"$topdir/SPECS/$spec.spec"
 done
-git -C "$ROOT" archive "$tree" rpm/patches | tar -x -C "$sources" --strip-components=2
+# Patches a spec carries until its pinned source contains them, if there are any.
+if git -C "$ROOT" cat-file -e "$tree:rpm/patches" 2>/dev/null; then
+  git -C "$ROOT" archive "$tree" rpm/patches | tar -x -C "$sources" --strip-components=2
+fi
 
 # Hive, at exactly the pinned commit.
 hive_commit="${HIVE_REF:0:12}"

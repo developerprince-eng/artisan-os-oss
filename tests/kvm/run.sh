@@ -16,7 +16,7 @@ source "$HERE/lib-kvm.sh"
 : "${HIVE_URL:?HIVE_URL is required}" "${HIVE_TOKEN_FILE:?HIVE_TOKEN_FILE is required}"
 SCENARIOS="${SCENARIOS:-fresh-install unique-identity stage-activate rollback-retains-var untrusted-image}"
 NODES="${NODES:-3}"
-BASE_QCOW2="${BASE_QCOW2:-$OUT/qcow2/disk.qcow2}"
+BASE_QCOW2="${BASE_QCOW2:-$OUT/qcow2/artisan-os-$OS_VERSION-$ARCH.qcow2}"
 TARGET_REF="${TARGET_REF:-}"     # second, distinguishable candidate for upgrade tests
 results="$OUT/kvm-results.jsonl"; : >"$results"
 

@@ -1,0 +1,17 @@
+# Environment the installer ISO boots: Anaconda on the Artisan bootable base.
+# Only the ISO uses it; nothing of it reaches the installed system, which is
+# the Artisan OS image itself, carried on the ISO.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+RUN dnf -y --setopt=install_weak_deps=False install \
+      anaconda anaconda-install-env-deps anaconda-dracut \
+      dracut-config-generic dracut-network net-tools nfs-utils rpcbind squashfs-tools \
+      grub2-efi-x64-cdboot python3-mako \
+      lorax-templates-generic lorax-templates-rocky biosdevname prefixdevname && \
+    dnf -y reinstall shim-x64 && dnf clean all
+# bootupd moved shim's files out of /boot/efi in the base; the reinstall above
+# puts them back for the ISO's boot loader. Anaconda mounts under /mnt, a link
+# to /var/mnt here.
+RUN mkdir -p /var/mnt
+# The file system every VM test uses, also when someone picks the disk by hand.
+RUN printf '[Storage]\nfile_system_type = ext4\n' >/etc/anaconda/conf.d/90-artisan-os.conf

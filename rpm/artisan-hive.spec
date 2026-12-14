@@ -10,9 +10,6 @@ Summary:        Artisan Hive node daemon (podraft-daemon) and CLI (podraftctl)
 License:        Proprietary
 URL:            https://gitlab.developer.co.zw/developerprince/developerprince-podman-hive
 Source0:        artisan-hive-%{hive_commit}.tar.gz
-# Fixes not yet in the pinned commit; each patch says when to drop it.
-Patch0:         hive-disk-pressure-var.patch
-Patch1:         hive-etcd-keepalive.patch
 
 BuildRequires:  golang >= 1.26
 BuildRequires:  systemd-rpm-macros
@@ -60,7 +57,8 @@ PODRAFT_EXTRA_ARGS=--authorization-mode=RBAC --enable-os-lifecycle
 ENV
 
 %check
-# The packages the patches change.
+# Artisan OS relies on both: disk pressure measured on /var, which is not the
+# read-only image, and etcd connections that notice a member without power.
 CGO_ENABLED=0 go test -mod=readonly -tags "%{go_tags}" ./pkg/node/ ./pkg/etcdconn/
 
 %install

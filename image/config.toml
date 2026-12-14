@@ -5,11 +5,3 @@
 
 [customizations.kernel]
 append = "console=tty0 console=ttyS0,115200n8"
-
-[[customizations.filesystem]]
-mountpoint = "/"
-minsize = "20 GiB"
-
-[[customizations.filesystem]]
-mountpoint = "/var"
-minsize = "30 GiB"

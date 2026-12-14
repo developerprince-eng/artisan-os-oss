@@ -20,6 +20,7 @@ LABEL org.opencontainers.image.title="Artisan OS" \
       org.opencontainers.image.revision="${SOURCE_REVISION}" \
       org.opencontainers.image.created="${BUILD_TIME}" \
       org.opencontainers.image.vendor="DeveloperPrince" \
+      org.opencontainers.image.source="https://github.com/developerprince-eng/artisan-os" \
       containers.bootc="1" \
       io.artisan.os.rocky-version="${ROCKY_VERSION}"
 

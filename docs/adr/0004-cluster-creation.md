@@ -204,8 +204,6 @@ An unreachable etcd changes nothing. Nodes that do not come from a join file or
   Linux dropped the connection: in a test it started nothing for 15 minutes,
   while its lease lived on through the others and it looked `Ready`. Hive's etcd
   client now checks its connections and drops a silent one after 15 seconds.
-  `rpm/patches/hive-etcd-keepalive.patch` carries that until the pinned Hive
-  commit contains it.
 * Hive's scheduler ignores the node role, so it may place workloads on a
   `control-plane` node, which has no gateway. Use `combined` or cordon the node.
 * Not covered, each needing its own work: certificate renewal (due within two
@@ -228,4 +226,4 @@ An unreachable etcd changes nothing. Nodes that do not come from a join file or
   which then grows to three control-plane nodes; the third gets a refused token
   first and loses power while joining. With the first node powered off, Hive
   accepts changes, the worker starts a container and survives a reboot, and
-  every OS agent keeps reporting. Passed on 2026-12-13, 68 checks.
+  every OS agent keeps reporting. Passed on 2026-12-14, 68 checks.

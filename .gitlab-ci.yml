@@ -1,10 +1,43 @@
-# Artisan OS pipeline (blueprint §4.2 / §8). Image stages need a runner with
-# rootful Podman (tag: podman) and the KVM suite one with /dev/kvm (tag: kvm).
-# Signing credentials are only exposed to protected refs.
-stages: [test, package, image, evidence, disk, vm-test, release]
+# Artisan OS pipeline.
+#
+#   test      vet, unit tests, shellcheck                       every push
+#   images    builds the bootable OCI image, the QCOW2 and the  default branch
+#             installer ISO, and uploads them to the GitLab     and vX.Y.Z tags
+#             package registry
+#   publish   pushes the same files to GitHub Packages          when GHCR_TOKEN is set
+#
+# Where they end up (CHANNEL is "latest" for the default branch, or the tag):
+#   GitLab  Packages > artisan-os/CHANNEL: *.qcow2, *.iso, *.oci.tar, SHA256SUMS
+#           and release.json; the image also goes to the container registry if
+#           the project has one
+#   GitHub  ghcr.io/developerprince-eng/artisan-os:CHANNEL, and as OCI artifacts
+#           .../artisan-os/qcow2:CHANNEL and .../artisan-os/iso:CHANNEL
+#
+# Releasing: set VERSION, merge, then push the tag vX.Y.Z with that version.
+#
+# What it needs:
+#   * A runner whose Docker or Podman executor has `privileged = true`: the build
+#     mounts file systems and loop devices. 40 GB of disk, and about an hour.
+#     RUNNER_TAG picks it. With /dev/kvm in the job (devices = ["/dev/kvm"]) the
+#     images are also booted and installed before anything is uploaded.
+#   * The Hive project must let this one read it: there, Settings > CI/CD > Job
+#     token permissions, add developerprince/artisan-os.
+#   * For GitHub: the CI/CD variables GHCR_USER and GHCR_TOKEN (masked and
+#     protected; a token with write:packages).
+# Each build adds about 2.5 GB to "latest". Set Settings > Packages and
+# registries > Manage storage to keep only the newest duplicates.
+#
+# The release path with signatures, SBOM, vulnerability gate and rollouts to a
+# test cluster (blueprint §4.2, §8) is at the end. It appears on tags once
+# SIGNED_RELEASES is "true", because it needs more than this: runners tagged
+# podman and kvm, RELEASE_REPOSITORY reachable, COSIGN_KEY and a test Hive.
+stages: [test, images, publish, release-image, evidence, disk, vm-test, release]
 
 variables:
   GO_IMAGE: docker.io/library/golang:1.24
+  # quay.io/podman/stable, Podman 6.2.1.
+  BUILDER_IMAGE: quay.io/podman/stable@sha256:3c692f6ec1adc26503f4d394f81d0e64ec3eefbfab97c3c02f990430354f165f
+  RUNNER_TAG: docker
   OUT: $CI_PROJECT_DIR/build
 
 go-test:
@@ -22,57 +55,106 @@ shellcheck:
   image: docker.io/koalaman/shellcheck-alpine:stable
   script: [shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh]
 
-rpm:
-  stage: package
-  image: quay.io/rockylinux/rockylinux:10
-  before_script: [dnf -y install rpm-build rpm-sign golang git systemd-rpm-macros]
-  script: [make rpm]
-  artifacts: { paths: [build/rpms/] }
+.published:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
-os-image:
-  stage: image
+# One job, because its results are too large for job artifacts and the image
+# lives in this job's container storage.
+images:
+  extends: .published
+  stage: images
+  image: $BUILDER_IMAGE
+  tags: [$RUNNER_TAG]
+  timeout: 4h
+  # Two builds at once would race for "latest".
+  resource_group: images
+  script:
+    - '[ -w /dev/loop-control ] || { echo "This runner is not privileged; see the top of .gitlab-ci.yml"; exit 1; }'
+    - dnf -y -q --setopt=install_weak_deps=False install make jq skopeo git-core
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - git config --global url."https://gitlab-ci-token:${CI_JOB_TOKEN}@${CI_SERVER_HOST}/".insteadOf "https://${CI_SERVER_HOST}/"
+    - make base-image rpm
+    - PUSH=0 make os-image
+    - make qcow2 installer
+    - |
+      if [ -e /dev/kvm ]; then
+        dnf -y -q --setopt=install_weak_deps=False install qemu-system-x86-core qemu-img edk2-ovmf genisoimage openssh-clients nmap-ncat
+        make test-disks
+      else
+        echo "No /dev/kvm: the images are published without having been booted"
+      fi
+    - make dist publish-gitlab
+  artifacts:
+    paths: [build/dist/release.json, build/dist/SHA256SUMS, build/base-provenance.json, build/base-packages.txt]
+
+github-packages:
+  stage: publish
+  image: $BUILDER_IMAGE
+  tags: [$RUNNER_TAG]
+  timeout: 2h
+  needs: [images]
+  resource_group: github-packages
+  script:
+    - dnf -y -q --setopt=install_weak_deps=False install make jq skopeo
+    - bash scripts/publish.sh fetch
+    - make publish-github
+  rules:
+    - if: $GHCR_TOKEN && $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+    - if: $GHCR_TOKEN && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ── Signed releases (see the top) ────────────────────────────────────────────
+.signed:
+  rules:
+    - if: $SIGNED_RELEASES == "true" && $CI_COMMIT_TAG
+
+release-image:
+  extends: .signed
+  stage: release-image
   tags: [podman]
-  needs: [rpm]
-  script: [make base-image os-image]
-  artifacts: { paths: [build/image.digest, build/base-provenance.json, build/base-packages.txt] }
+  needs: [go-test, shellcheck]
+  script: [make base-image rpm os-image]
+  artifacts: { paths: [build/image.digest, build/base.env, build/base-provenance.json, build/base-packages.txt] }
 
 evidence:
+  extends: .signed
   stage: evidence
   tags: [podman]
-  needs: [os-image]
-  script:
-    - make sbom scan
-    - if [ "$CI_COMMIT_REF_PROTECTED" = "true" ]; then make sign; else echo "unprotected ref: not signing"; fi
+  needs: [release-image]
+  script: [make sbom scan sign]
   artifacts: { paths: [build/sbom.spdx.json, build/sbom.digest, build/vulnerabilities.json] }
 
 disk-images:
+  extends: .signed
   stage: disk
   tags: [podman]
-  needs: [os-image, evidence]
+  needs: [release-image, evidence]
   script: [make qcow2 installer metadata]
   artifacts: { paths: [build/qcow2/, build/iso/artifact.json, build/release.json] }
 
 kvm:
+  extends: .signed
   stage: vm-test
   tags: [kvm]
-  needs: [disk-images, os-image]
+  needs: [disk-images, release-image]
   script: [make test-kvm]
   artifacts: { when: always, paths: [build/kvm-results.jsonl] }
-  rules:
-    - if: $CI_COMMIT_REF_PROTECTED == "true"
 
 promote-canary:
+  extends: .signed
   stage: release
   needs: [kvm, disk-images]
-  when: manual
   script: [make promote CHANNEL=canary]
   rules:
-    - if: $CI_COMMIT_TAG
+    - if: $SIGNED_RELEASES == "true" && $CI_COMMIT_TAG
+      when: manual
 
 promote-stable:
+  extends: .signed
   stage: release
   needs: [promote-canary, disk-images]
-  when: manual
   script: [make promote CHANNEL=stable]
   rules:
-    - if: $CI_COMMIT_TAG
+    - if: $SIGNED_RELEASES == "true" && $CI_COMMIT_TAG
+      when: manual
