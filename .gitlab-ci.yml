@@ -35,8 +35,9 @@ stages: [test, images, publish, release-image, evidence, disk, vm-test, release]
 
 variables:
   GO_IMAGE: docker.io/library/golang:1.24
-  # quay.io/podman/stable, Podman 6.2.1.
-  BUILDER_IMAGE: quay.io/podman/stable@sha256:3c692f6ec1adc26503f4d394f81d0e64ec3eefbfab97c3c02f990430354f165f
+  # The v6.2.1-immutable tag. Pin only to an -immutable tag: quay.io deletes the
+  # nightly builds behind the other tags as soon as the next one replaces them.
+  BUILDER_IMAGE: quay.io/podman/stable@sha256:1e0371fee6f525d3cc961036a1b5bfe664a2932218aebc461f8264004f7a6896
   RUNNER_TAG: docker
   OUT: $CI_PROJECT_DIR/build
 
