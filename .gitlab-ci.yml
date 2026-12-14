@@ -95,7 +95,9 @@ github-packages:
   image: $BUILDER_IMAGE
   tags: [$RUNNER_TAG]
   timeout: 2h
-  needs: [images]
+  # No artifacts: `fetch` downloads the files, and gitlab-runner 19.5.0 breaks off
+  # jobs after it has downloaded artifacts ("eval: ... unexpected EOF").
+  needs: [{ job: images, artifacts: false }]
   resource_group: github-packages
   script:
     - dnf -y -q --setopt=install_weak_deps=False install make jq skopeo
