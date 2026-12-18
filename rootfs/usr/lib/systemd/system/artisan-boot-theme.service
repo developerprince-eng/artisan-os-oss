@@ -1,0 +1,19 @@
+[Unit]
+Description=Artisan OS boot menu theme
+Documentation=file:///usr/share/doc/artisan-os/README.md
+ConditionPathIsDirectory=/boot/grub2
+RequiresMountsFor=/boot
+# bootupd also writes to /boot; do not remount it at the same time.
+After=bootloader-update.service
+
+# Copies the boot menu theme from the image to /boot, where GRUB reads it.
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/artisan/artisan-boot-theme
+PrivateMounts=yes
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

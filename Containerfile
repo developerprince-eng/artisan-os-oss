@@ -60,6 +60,11 @@ COPY --chmod=0644 security/hardening/sysctl.d/90-artisan.conf /usr/lib/sysctl.d/
 RUN set -eux; \
     printf 'ARTISAN_OS_VERSION=%s\nARTISAN_ROCKY_VERSION=%s\nARTISAN_BUILD_TIME=%s\n' \
         "${ARTISAN_OS_VERSION}" "${ROCKY_VERSION}" "${BUILD_TIME}" >> /usr/lib/os-release; \
+    # Name and logo the system and its boot menu entries show. ID and
+    # VERSION_ID stay Rocky's: packages and tools key on them.
+    sed -i -e "s|^PRETTY_NAME=.*|PRETTY_NAME=\"Artisan OS ${ARTISAN_OS_VERSION} (Rocky Linux ${ROCKY_VERSION})\"|" \
+        -e 's|^LOGO=.*|LOGO="artisan-os"|' -e 's|^ANSI_COLOR=.*|ANSI_COLOR="0;36"|' /usr/lib/os-release; \
+    grep -qx 'LOGO="artisan-os"' /usr/lib/os-release; \
     sed -i "s|@BUILD_TIME@|${BUILD_TIME}|" /usr/lib/artisan/bootstrap.json; \
     # Updates are coordinated by Hive; never by an unattended timer.
     systemctl mask bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service dnf-makecache.timer; \

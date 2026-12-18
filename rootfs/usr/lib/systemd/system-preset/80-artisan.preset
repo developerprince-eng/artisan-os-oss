@@ -3,6 +3,7 @@ enable artisan-bootstrap.service
 enable artisan-host-broker.socket
 enable artisan-postboot-health.service
 enable artisan-control-plane.timer
+enable artisan-boot-theme.service
 # Role services stay disabled until enrollment assigns a role.
 disable artisan-os-agent.service
 disable artisan-operator-supervisor.service

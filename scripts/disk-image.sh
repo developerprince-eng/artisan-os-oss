@@ -51,6 +51,11 @@ podman run --rm --privileged --security-opt label=type:unconfined_t \
 artifact="$(find "$out" -type f -name "*.$type" | head -n1)"
 [[ -n "$artifact" ]] || die "image-builder produced no $type artifact"
 [[ "$artifact" == "$out/$name.$type" ]] || mv "$artifact" "$out/$name.$type"
+if [[ "$type" == iso ]]; then
+  log "Theming the installer's boot menu"
+  podman run --rm --security-opt=label=disable -v "$ROOT:/src:ro" -v "$out:/work" "$installer" \
+    bash /src/scripts/theme-iso.sh "/work/$name.iso" "$OS_VERSION" /src/rootfs/usr/share/artisan/grub-theme
+fi
 jq -n --arg type "$type" --arg file "$name.$type" --argjson size "$(stat -c %s "$out/$name.$type")" \
   --arg sha "$(sha256sum "$out/$name.$type" | cut -d' ' -f1)" --arg src "$digest" \
   '{type: $type, file: $file, size: $size, sha256: $sha, source_digest: $src}' >"$out/artifact.json"

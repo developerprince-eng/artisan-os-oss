@@ -68,6 +68,7 @@ check_system() { # check_system NAME: what must hold on any installed machine
   check "$1 waits for an operator" "$(q 'sudo journalctl -b -u artisan-bootstrap --no-pager')" 'artisan-bootstrap create-cluster'
   check "$1 has an ext4 root" "$(q 'findmnt -no FSTYPE /sysroot')" '^ext4$'
   check "$1 enforces SELinux" "$(q getenforce)" '^Enforcing$'
+  check "$1 has the Artisan boot menu" "$(q '. /usr/lib/os-release; echo "$LOGO" $(sudo grep -c "BEGIN 05_artisan-theme.cfg" /boot/grub2/grub.cfg) $(sudo ls /boot/grub2/themes/artisan/theme.txt)')" '^artisan-os 1 /boot/grub2/themes/artisan/theme.txt$'
   check "$1 has no failed units" "$(q 'systemctl --failed --no-legend --plain | wc -l; systemctl --failed --no-legend --plain')" '^0$'
 }
 
@@ -106,6 +107,8 @@ iso_file() { isoinfo -R -i "$ISO" -x "$1"; }
 for f in vmlinuz initrd.img; do iso_file "/images/pxeboot/$f" >"$LAB/$f"; done
 label="$(grep -om1 'inst.stage2=[^ ]*' < <(iso_file /EFI/BOOT/grub.cfg))"
 [[ -s "$LAB/vmlinuz" && -s "$LAB/initrd.img" && -n "$label" ]] || { echo "cannot read the installer's kernel from $ISO" >&2; exit 1; }
+check "the ISO's boot menu is Artisan's" "$({ for c in /boot/grub2/grub.cfg /EFI/BOOT/grub.cfg; do iso_file "$c" | grep -c -e '^menuentry .Install Artisan OS' -e '^ *set theme=/boot/grub2/themes/artisan/theme.txt'; done
+  iso_file /boot/grub2/themes/artisan/theme.txt | grep -c desktop-color; } | xargs)" '^2 2 1$'
 cat >"$LAB/ks/ks.cfg" <<KS
 %include /run/install/repo/osbuild-base.ks
 text

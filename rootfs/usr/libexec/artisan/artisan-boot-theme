@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Copy the Artisan boot menu theme from the image to /boot/grub2/themes/artisan,
+# where GRUB can read it: GRUB cannot read the image's /usr. Runs on every boot
+# and copies only when the booted image's theme differs, so an update that
+# changes the theme reaches /boot on the new deployment's first boot. The
+# grub.cfg snippet that turns the theme on comes from bootupd at install time
+# (/usr/lib/bootupd/grub2-static/configs.d/05_artisan-theme.cfg).
+set -euo pipefail
+
+src=/usr/share/artisan/grub-theme
+grub=/boot/grub2
+dst=$grub/themes/artisan
+
+[[ -d $src ]] || { echo "no theme in $src"; exit 0; }
+[[ -d $grub ]] || { echo "no $grub: not booted by GRUB, nothing to do"; exit 0; }
+if diff -rq "$src" "$dst" >/dev/null 2>&1; then
+  exit 0
+fi
+
+# /boot may be mounted read-only. The unit has its own mount namespace, so
+# the read-write remount stays inside it, as bootupd does.
+if [[ ",$(findmnt -no OPTIONS --target "$grub")," == *,ro,* ]]; then
+  mount -o remount,rw "$(findmnt -no TARGET --target "$grub")"
+fi
+
+# Copy beside the old theme, then swap: GRUB never sees a half-written one.
+mkdir -p "$grub/themes"
+new=$grub/themes/.artisan.new
+rm -rf "$new"
+cp -R "$src" "$new"
+rm -rf "$dst"
+mv "$new" "$dst"
+sync -f "$dst"
+echo "installed the boot menu theme in $dst"

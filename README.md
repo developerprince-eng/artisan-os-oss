@@ -48,7 +48,8 @@ cmd/               artisan-bootstrap, artisan-host-broker, artisan-os-agent
 internal/          agent, broker, bootc adapter, bootstrap, cluster, pki, journal, health, hiveclient, …
 Containerfile      bootable image composition (needs the G0 base)
 manifests/         pinned base digest, packages, Hive and etcd versions, compatibility matrix
-rootfs/            image-owned units, presets, sysusers, tmpfiles, vendor config
+rootfs/            image-owned units, presets, sysusers, tmpfiles, vendor config, rendered branding
+branding/          Artisan logo masters, boot menu theme notes and the script that renders them
 security/          image trust policy, registries.d, sysctl hardening, vuln gate, SELinux plan
 installer/         bootc kickstart (explicit target disk) and conventional fallback
 rpm/               specs for artisan-os, artisan-hive and artisan-etcd
