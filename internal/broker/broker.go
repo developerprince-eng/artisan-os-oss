@@ -1,9 +1,9 @@
 // Package broker is the privileged host-action broker. It is the only Artisan
 // component that runs as root after enrollment, and it exposes a tiny,
 // typed RPC over a Unix socket: Inspect, Stage, Rollback and Reboot. There
-// is no generic command, image references must be digest-pinned and come
-// from an allowlisted repository, and only the peer the policy names (the
-// OS agent's UID) may connect.
+// is no generic command, image references must be digest-pinned, come from
+// an allowlisted repository and hold no older version than the booted one,
+// and only the peer the policy names (the OS agent's UID) may connect.
 package broker
 
 import (
@@ -53,6 +53,8 @@ type Response struct {
 // Provider is the update provider (bootc).
 type Provider interface {
 	Inspect(ctx context.Context) (bootc.Status, error)
+	// ImageVersion reads the version inside the digest-pinned image itself.
+	ImageVersion(ctx context.Context, ref string) (string, error)
 	Stage(ctx context.Context, ref string) error
 	Rollback(ctx context.Context) error
 }
@@ -217,6 +219,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 	switch req.Method {
 	case MethodStage:
 		if err = s.Policy.CheckImage(req.Image); err == nil {
+			err = s.checkVersion(ctx, req.Image)
+		}
+		if err == nil {
 			s.logf("host-broker: op=%s staging %s", req.OperationID, req.Image)
 			err = s.Provider.Stage(ctx, req.Image)
 		}
@@ -234,6 +239,33 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{Error: err.Error()}
 	}
 	return Response{OK: true}
+}
+
+// checkVersion refuses an image older than the booted one. A signature never
+// expires, so without this whoever controls the rollout could take a node back
+// to a signed release with known holes. The version is the label inside the
+// image, which its digest covers, never one the request states; an image that
+// has none is refused. Returning to the deployment that ran before is Rollback.
+func (s *Server) checkVersion(ctx context.Context, ref string) error {
+	st, err := s.Provider.Inspect(ctx)
+	if err != nil {
+		return fmt.Errorf("read the booted version: %w", err)
+	}
+	if st.Booted.Digest == v1alpha1.DigestOf(ref) {
+		return nil
+	}
+	version, err := s.Provider.ImageVersion(ctx, ref)
+	if err != nil {
+		return fmt.Errorf("read the version of %s: %w", ref, err)
+	}
+	order, err := v1alpha1.CompareVersions(version, st.Booted.Version)
+	if err != nil {
+		return fmt.Errorf("%w: cannot compare image version %q with the booted %q: %v", ErrDenied, version, st.Booted.Version, err)
+	}
+	if order < 0 {
+		return fmt.Errorf("%w: image version %s is older than the booted %s", ErrDenied, version, st.Booted.Version)
+	}
+	return nil
 }
 
 // Client calls the broker from the OS agent.

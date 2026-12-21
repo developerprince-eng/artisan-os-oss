@@ -20,10 +20,14 @@ case "${1:-}" in
   sign)
     require_tool cosign
     [[ -n "${COSIGN_KEY:-}" ]] || die "COSIGN_KEY (KMS URI or key file) is required to sign"
-    cosign sign --yes --key "$COSIGN_KEY" "$ref"
-    cosign attest --yes --key "$COSIGN_KEY" --type spdxjson --predicate "$OUT/sbom.spdx.json" "$ref"
+    # Nodes check signatures with containers/image, which reads the attachment
+    # format only: cosign 3 would write a bundle by default and every node would
+    # call the image unsigned. Nothing goes to the public transparency log: the
+    # images are private and nodes trust the key alone.
+    cosign sign --yes --key "$COSIGN_KEY" "${COSIGN_ATTACH[@]}" "$ref"
+    cosign attest --yes --key "$COSIGN_KEY" "${COSIGN_ATTACH[@]}" --type spdxjson --predicate "$OUT/sbom.spdx.json" "$ref"
     if [[ -s "$OUT/provenance.json" ]]; then
-      cosign attest --yes --key "$COSIGN_KEY" --type slsaprovenance --predicate "$OUT/provenance.json" "$ref"
+      cosign attest --yes --key "$COSIGN_KEY" "${COSIGN_ATTACH[@]}" --type slsaprovenance --predicate "$OUT/provenance.json" "$ref"
     fi
     ;;
   *) die "usage: $0 sbom|scan|sign" ;;

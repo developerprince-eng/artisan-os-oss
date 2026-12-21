@@ -5,7 +5,7 @@
       "host18.example.internal/artisan": [
         {
           "type": "sigstoreSigned",
-          "keyPath": "/etc/pki/containers/artisan-release.pub",
+          "keyPath": "/usr/lib/artisan/release-keys/*.pub",
           "signedIdentity": { "type": "matchRepository" }
         }
       ],

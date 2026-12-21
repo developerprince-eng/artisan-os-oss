@@ -3,6 +3,7 @@ package bootc
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -88,5 +89,44 @@ func TestExecRunner(t *testing.T) {
 	}
 	if New().Binary != DefaultBinary {
 		t.Fatal("default binary")
+	}
+}
+
+func TestImageVersion(t *testing.T) {
+	ref := "registry.example/artisan/os@sha256:" + strings.Repeat("c", 64)
+	auth := t.TempDir() + "/auth.json"
+	old := authFiles
+	t.Cleanup(func() { authFiles = old })
+	authFiles = []string{"/does/not/exist", auth}
+
+	r := &recRunner{out: []byte(`{"config":{"Labels":{"org.opencontainers.image.version":"0.3.0"}}}`)}
+	c := &Client{Runner: r}
+	if v, err := c.ImageVersion(context.Background(), ref); err != nil || v != "0.3.0" {
+		t.Fatalf("version %q, %v", v, err)
+	}
+	if got := strings.Join(r.args[0], " "); got != DefaultSkopeo+" inspect --config docker://"+ref {
+		t.Fatalf("args = %s", got)
+	}
+	if err := os.WriteFile(auth, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.Skopeo = "/bin/skopeo"
+	if _, err := c.ImageVersion(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.args[1], " "); got != "/bin/skopeo inspect --config --authfile "+auth+" docker://"+ref {
+		t.Fatalf("args = %s", got)
+	}
+
+	if _, err := c.ImageVersion(context.Background(), "registry.example/artisan/os:latest"); err == nil {
+		t.Fatal("tag accepted")
+	}
+	for _, out := range []string{"{", "{}", `{"config":{"Labels":{"other":"1"}}}`} {
+		if _, err := (&Client{Runner: &recRunner{out: []byte(out)}}).ImageVersion(context.Background(), ref); err == nil {
+			t.Errorf("%s accepted", out)
+		}
+	}
+	if _, err := (&Client{Runner: &recRunner{err: errors.New("boom")}}).ImageVersion(context.Background(), ref); err == nil {
+		t.Fatal("want run error")
 	}
 }

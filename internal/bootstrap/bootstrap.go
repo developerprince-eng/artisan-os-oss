@@ -133,6 +133,19 @@ var DefaultRoleUnits = map[v1alpha1.NodeRole][]string{
 	v1alpha1.RoleOperator:     {"nginx.service", "podraft-daemon.service", "artisan-os-agent.service", "artisan-operator-supervisor.service"},
 }
 
+// GateUnits are the role's services a node needs to serve its cluster, so its
+// health depends on them: the gateway that brings customers' requests to their
+// apps, and etcd. The Hive daemon is a gate on every node (os-agent.json).
+func GateUnits(role v1alpha1.NodeRole) []string {
+	var out []string
+	for _, u := range DefaultRoleUnits[role] {
+		if u == "nginx.service" || u == "etcd.service" {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
 func (b *Bootstrapper) now() time.Time {
 	if b.Now != nil {
 		return b.Now().UTC()

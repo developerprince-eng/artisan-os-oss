@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,6 +26,15 @@ type Config struct {
 	// Paths must exist, e.g. a Podman API socket or a WireGuard interface
 	// under /sys/class/net.
 	Paths []string `json:"paths,omitempty"`
+}
+
+// Require adds units that are not listed yet.
+func (c *Config) Require(units ...string) {
+	for _, u := range units {
+		if !slices.Contains(c.Units, u) {
+			c.Units = append(c.Units, u)
+		}
+	}
 }
 
 // Checker evaluates the configured gates.

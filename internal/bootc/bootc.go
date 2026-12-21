@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -20,6 +21,16 @@ import (
 
 // DefaultBinary is the bootc executable on an Artisan OS host.
 const DefaultBinary = "/usr/bin/bootc"
+
+// DefaultSkopeo reads an image's configuration without pulling it. bootc
+// requires it for its own pulls, so it is always there.
+const DefaultSkopeo = "/usr/bin/skopeo"
+
+// VersionLabel holds the release version inside the image.
+const VersionLabel = "org.opencontainers.image.version"
+
+// authFiles are where bootc looks for registry credentials, in its order.
+var authFiles = []string{"/run/ostree/auth.json", "/etc/ostree/auth.json", "/usr/lib/ostree/auth.json"}
 
 // Runner executes a command and returns its standard output.
 type Runner interface {
@@ -56,6 +67,7 @@ type Status struct {
 type Client struct {
 	Runner Runner
 	Binary string
+	Skopeo string
 }
 
 // New returns a client for the real bootc binary.
@@ -135,6 +147,43 @@ func (c *Client) Stage(ctx context.Context, ref string) error {
 	}
 	_, err := c.run(ctx, "switch", "--transport", "registry", "--enforce-container-sigpolicy", "--retain", ref)
 	return err
+}
+
+// ImageVersion returns the version label of a digest-pinned image. The digest
+// covers the manifest and through it the configuration, so the label is the
+// one that was signed. The signature itself is checked by Stage.
+func (c *Client) ImageVersion(ctx context.Context, ref string) (string, error) {
+	if !v1alpha1.ValidImageRef(ref) {
+		return "", fmt.Errorf("refusing to read %q: not a digest-pinned image reference", ref)
+	}
+	bin := c.Skopeo
+	if bin == "" {
+		bin = DefaultSkopeo
+	}
+	args := []string{"inspect", "--config"}
+	for _, f := range authFiles {
+		if _, err := os.Stat(f); err == nil {
+			args = append(args, "--authfile", f)
+			break
+		}
+	}
+	out, err := c.Runner.Run(ctx, bin, append(args, "docker://"+ref)...)
+	if err != nil {
+		return "", err
+	}
+	var image struct {
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(out, &image); err != nil {
+		return "", fmt.Errorf("decode image configuration: %w", err)
+	}
+	version := image.Config.Labels[VersionLabel]
+	if version == "" {
+		return "", fmt.Errorf("the image has no %s label", VersionLabel)
+	}
+	return version, nil
 }
 
 // Rollback queues the rollback deployment for the next boot. It does not

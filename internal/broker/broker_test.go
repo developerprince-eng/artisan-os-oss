@@ -17,10 +17,22 @@ var goodRef = "registry.example/artisan/os@sha256:" + strings.Repeat("d", 64)
 type fakeProvider struct {
 	staged, rolled int
 	err            error
+	booted, image  string // versions; empty means 0.1.0 and 0.2.0
+	imageErr       error
+}
+
+func or(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
 }
 
 func (p *fakeProvider) Inspect(context.Context) (bootc.Status, error) {
-	return bootc.Status{Booted: v1alpha1.Deployment{Digest: "sha256:aa"}}, p.err
+	return bootc.Status{Booted: v1alpha1.Deployment{Digest: "sha256:aa", Version: or(p.booted, "0.1.0")}}, p.err
+}
+func (p *fakeProvider) ImageVersion(context.Context, string) (string, error) {
+	return or(p.image, "0.2.0"), p.imageErr
 }
 func (p *fakeProvider) Stage(context.Context, string) error { p.staged++; return p.err }
 func (p *fakeProvider) Rollback(context.Context) error      { p.rolled++; return p.err }
@@ -78,6 +90,38 @@ func TestClientServerRoundTrip(t *testing.T) {
 	}
 	if err := c.Rollback(ctx, "op"); err == nil {
 		t.Fatal("want rollback error")
+	}
+}
+
+func TestStageRefusesOlderImages(t *testing.T) {
+	for _, tc := range []struct {
+		name, booted, image string
+		imageErr            error
+		refused             string
+	}{
+		{"newer", "0.2.0", "0.3.0", nil, ""},
+		{"same version, another build", "0.2.0", "0.2.0", nil, ""},
+		{"older", "0.2.0", "0.1.9", nil, "older than the booted 0.2.0"},
+		{"pre-release of the booted version", "0.2.0", "0.2.0-rc.1", nil, "older"},
+		{"two digits", "0.10.0", "0.9.0", nil, "older"},
+		{"no usable version in the image", "0.2.0", "latest", nil, "cannot compare"},
+		{"no usable version booted", "dev", "0.3.0", nil, "cannot compare"},
+		{"version cannot be read", "0.2.0", "0.3.0", errors.New("no label"), "read the version"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, p, _ := newServer()
+			p.booted, p.image, p.imageErr = tc.booted, tc.image, tc.imageErr
+			err := pipeClient(t, s).Stage(context.Background(), "op", goodRef)
+			if tc.refused == "" {
+				if err != nil || p.staged != 1 {
+					t.Fatalf("staged %d: %v", p.staged, err)
+				}
+				return
+			}
+			if !strings.Contains(errString(err), tc.refused) || p.staged != 0 {
+				t.Fatalf("staged %d: %v", p.staged, err)
+			}
+		})
 	}
 }
 

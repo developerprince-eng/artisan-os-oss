@@ -58,7 +58,7 @@ install -Dm0644 rootfs/usr/share/pixmaps/artisan-os.png %{buildroot}%{_datadir}/
 install -Dm0644 README.md %{buildroot}%{_docdir}/%{name}/README.md
 
 %post
-%systemd_post artisan-bootstrap.service artisan-host-broker.socket artisan-os-agent.service artisan-postboot-health.service artisan-control-plane.timer artisan-boot-theme.service
+%systemd_post artisan-bootstrap.service artisan-host-broker.socket artisan-image-trust.service artisan-os-agent.service artisan-postboot-health.service artisan-control-plane.timer artisan-boot-theme.service
 
 %preun
 %systemd_preun artisan-control-plane.timer artisan-os-agent.service artisan-host-broker.socket artisan-host-broker.service
