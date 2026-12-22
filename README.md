@@ -65,7 +65,7 @@ make test vet          # works anywhere Go 1.24+ runs
 make build             # linux binaries in build/bin
 make base-image        # compose the Rocky 10 bootable base (rootful podman)
 make rpm os-image      # the three RPMs built on Rocky, then the bootable OCI candidate
-make sbom scan sign    # SBOM (SPDX), vulnerability gate, cosign signature + attestations
+make sbom scan sign    # SBOM (SPDX), vulnerability gate (security/README.md), cosign signature + attestations
 make qcow2 installer   # QCOW2 and installer ISO (unified image-builder, rootful podman)
 make test-disks        # boot the QCOW2 and install from the ISO in VMs
 make dist              # collect image, QCOW2 and ISO with checksums in build/dist
@@ -87,7 +87,9 @@ PUSH=0 make os-image
 `make rpm` also builds the Hive daemon from the commit pinned in
 `manifests/components.env` (set `HIVE_SOURCE=/path/to/hive` to use a local
 clone instead of fetching it) and packages the upstream etcd release after
-checking its SHA-256. To move Hive forward, change `HIVE_REF` there.
+checking its SHA-256. To move Hive forward, change `HIVE_REF` there. `make
+base-image` always installs Rocky's newest packages, never cached ones: that is
+how a rebuild picks up security updates.
 
 Every image target reads pinned inputs from `manifests/base.env` and refuses
 placeholders and floating tags. Tags are discovery pointers only; rollouts
@@ -204,7 +206,8 @@ control-plane member and run workloads, with three routed apps from Artisan Clou
 answering through every gateway, on 2026-12-22:
 
 * the release path from `make sbom` to `make promote` runs, **except that the
-  vulnerability gate fails**; it was overridden for the lab (see below);
+  vulnerability gate fails**; it was overridden for the lab (see
+  [below](#what-is-not-verified-yet));
 * a release signed with the first key, then one signed with the second, rolled
   out across all three nodes, one at a time. An app was away only while it moved,
   1.1 to 3.1 seconds each time, for clients that try another gateway. A gateway
@@ -221,12 +224,28 @@ One restart of the eight hung in the guest's kernel after the OS had shut down, 
 the machine had to be reset by hand: `50-artisan.conf` now has the hardware watchdog
 do that after two minutes ([runbook](docs/runbooks/rollout.md)).
 
+The vulnerability gate, on 2026-12-22, on an image built from scratch: every High and
+Critical finding was checked, those of the kernel by comparing the source files in the
+CVE records with the modules in the image. 62 are excused in
+[security/vulnerability-exceptions.json](security/vulnerability-exceptions.json) with
+evidence, and the rest fail the gate (see below). This image, with a newer kernel, GRUB
+and etcd 3.5.37, has not been booted.
+
 ## What is not verified yet
 
-* **The vulnerability gate.** `make scan` reports 223 critical and 3318 high
-  findings for the image. Many may be false, because Go modules are matched
-  whether or not the vulnerable code is used; nobody has gone through them. No
-  release can be promoted until that is done.
+* **The vulnerability gate fails**, so no release can be promoted. It went from 3541
+  matches to 242 findings that are real or not disproved, on 2026-12-22 with everything
+  up to date. No update fixes any of them yet:
+  * the kernel, 221 CVEs that Red Hat rates Important and has not fixed, about half of
+    them in networking. New ones come out every week, so this will never be zero;
+  * in what runs containers: `crun` (CVE-2026-133553, a way out of a container that shares
+    a writable volume), `aardvark-dns` (2, a container can stop the DNS of its networks),
+    `podman` (2) and `skopeo` (11), which can be stalled or crashed by a hostile registry;
+  * `cryptsetup` (2), `expat`, `shim`, `qemu-guest-agent` and, on OpenStack only,
+    `cloud-init` (1 each).
+
+  Somebody has to decide which of these risks to accept and for how long
+  ([how](security/README.md#vulnerability-gate)).
 * The image does not include Hive's host-port firewall, so a published port can be
   reached around the gateway. The rollout lab installs the rules on each node.
 * The watchdog resetting a node that hangs while restarting.
