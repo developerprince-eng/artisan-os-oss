@@ -228,8 +228,20 @@ The vulnerability gate, on 2026-12-22, on an image built from scratch: every Hig
 Critical finding was checked, those of the kernel by comparing the source files in the
 CVE records with the modules in the image. 62 are excused in
 [security/vulnerability-exceptions.json](security/vulnerability-exceptions.json) with
-evidence, and the rest fail the gate (see below). This image, with a newer kernel, GRUB
-and etcd 3.5.37, has not been booted.
+evidence, and the rest fail the gate (see below).
+
+The same base and RPMs, with a newer kernel, GRUB and etcd 3.5.37, then went through the
+rollout lab as version 0.5.0, on a copy of the cluster above, on 2026-12-22:
+
+* it rolled out to all three nodes in 10 minutes, one at a time, etcd going from 3.5.36
+  to 3.5.37 in the running cluster. Each app was away once, for 3.3 to 7.4 seconds,
+  longer than in the first lab; a gateway for 29 to 38 seconds;
+* a broken build of it was rolled back on a node of the old release, back to the old
+  kernel and etcd 3.5.36, and on a node of the new one;
+* no signature, a wrong key, an older version and a version that differs from the release
+  record were each refused, without a cordon or a restart;
+* all three nodes lost power at once and came back by themselves, with their data and apps;
+* etcd's JSON gateway is off, and GRUB on the disk is the new version.
 
 ## What is not verified yet
 
@@ -248,6 +260,11 @@ and etcd 3.5.37, has not been booted.
   ([how](security/README.md#vulnerability-gate)).
 * The image does not include Hive's host-port firewall, so a published port can be
   reached around the gateway. The rollout lab installs the rules on each node.
+* **A refused release can still boot.** When Hive refuses a release because its version differs
+  from the record, the image stays staged on the node, and the next ordinary restart boots it.
+  In the lab that was a build with a broken gateway: nothing rolled it back, and Hive showed the
+  node as Ready. The image must still carry a valid signature. Nothing discards a staged image,
+  so a rollout aborted after *Stage* probably leaves one too.
 * The watchdog resetting a node that hangs while restarting.
 * Updating a cluster with one etcd member: Hive never rolls out to it; update that
   node by hand with `bootc switch`.
