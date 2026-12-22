@@ -30,6 +30,8 @@ const (
 	refreshCommand = "refresh-control-plane"
 	// trustCommand is run by artisan-image-trust.service.
 	trustCommand = "image-trust"
+	// peersCommand is run by artisan-hostports.service and artisan-hostport-peers.timer.
+	peersCommand = "hostport-peers"
 )
 
 func usage() {
@@ -40,14 +42,17 @@ func usage() {
   artisan-bootstrap %s
                                      follow changes of the control plane (artisan-control-plane.timer)
   artisan-bootstrap %s      apply /etc/artisan/registries.json (artisan-image-trust.service)
+  artisan-bootstrap %s   let the cluster's nodes reach published ports (artisan-hostport-peers.timer)
 Add -h after a command for its options.
-`, createCommand, addCommand, refreshCommand, trustCommand)
+`, createCommand, addCommand, refreshCommand, trustCommand, peersCommand)
 	flag.PrintDefaults()
 }
 
 // operatorCommand runs a command by name; joining has none.
 func operatorCommand(args []string) error {
-	run, ok := map[string]func(context.Context, []string) error{createCommand: createCluster, addCommand: addNode, refreshCommand: refresh, trustCommand: imageTrust}[args[0]]
+	run, ok := map[string]func(context.Context, []string) error{
+		createCommand: createCluster, addCommand: addNode, refreshCommand: refresh, trustCommand: imageTrust, peersCommand: hostPortPeers,
+	}[args[0]]
 	if !ok {
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])
@@ -190,22 +195,25 @@ func refresh(ctx context.Context, args []string) error {
 	return r.Refresh(ctx)
 }
 
-// etcdctl reaches etcd with this node's certificate. Its settings come from
-// here alone, not from the caller's environment.
+// etcdctl reaches etcd with this node's certificate.
 func etcdctl(p cluster.Paths) cluster.Etcdctl {
-	return cluster.Etcdctl{Paths: p, Run: func(ctx context.Context, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, "/usr/bin/etcdctl", args...)
-		cmd.Env = []string{}
-		var stderr strings.Builder
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			// The reason is the last line; gRPC's log comes before it.
-			lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
-			return nil, fmt.Errorf("etcdctl: %w: %s", err, lines[len(lines)-1])
-		}
-		return out, nil
-	}}
+	return cluster.Etcdctl{Paths: p, Run: runEtcdctl}
+}
+
+// runEtcdctl returns what etcdctl prints. Its settings come from args alone, not
+// from the caller's environment.
+func runEtcdctl(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "/usr/bin/etcdctl", args...)
+	cmd.Env = []string{}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		// The reason is the last line; gRPC's log comes before it.
+		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+		return nil, fmt.Errorf("etcdctl: %w: %s", err, lines[len(lines)-1])
+	}
+	return out, nil
 }
 
 func shareWithEtcd(path string) error { return giveToGroup(path, "etcd") }

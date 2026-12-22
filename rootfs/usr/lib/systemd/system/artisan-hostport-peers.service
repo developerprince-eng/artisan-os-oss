@@ -1,0 +1,27 @@
+[Unit]
+Description=Artisan OS refresh of the nodes that reach published ports
+Documentation=file:///usr/share/doc/artisan-os/README.md
+After=network-online.target artisan-hostports.service etcd.service podraft-daemon.service
+ConditionPathExists=/var/lib/artisan/enrollment.json
+StartLimitIntervalSec=0
+
+# Asks Hive's etcd for the cluster's nodes, as the Hive daemon of this node would
+# (ADR 0006). An etcd that does not answer changes nothing and is asked again.
+[Service]
+Type=oneshot
+# The same files, in the same order, as podraft-daemon.service.
+EnvironmentFile=/usr/lib/podraft/podraft-daemon.env
+EnvironmentFile=-/etc/artisan/cluster.env
+EnvironmentFile=-/etc/podraft/podraft-daemon.env
+# Before Hive runs here, this node is in no list and etcd may not answer yet.
+ExecCondition=/usr/bin/systemctl is-active --quiet podraft-daemon.service
+ExecStart=/usr/bin/artisan-bootstrap hostport-peers
+Restart=on-failure
+RestartSec=15s
+TimeoutStartSec=2min
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# It runs every minute: log what it says, not that it ran.
+SyslogLevel=notice
+LogLevelMax=notice

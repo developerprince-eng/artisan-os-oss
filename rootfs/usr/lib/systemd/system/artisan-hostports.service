@@ -1,0 +1,21 @@
+[Unit]
+Description=Artisan Hive host-port firewall
+Documentation=file:///usr/share/doc/artisan-os/README.md
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target podraft-daemon.service
+Wants=network-pre.target
+
+# Published ports answer the gateways of the cluster's nodes and nobody else
+# (ADR 0006). The rules are Hive's and let nobody in; the second command adds the
+# nodes this one knew last, and may fail. Stopping the unit removes nothing.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /usr/lib/podraft/hostports.nft
+ExecStart=-/usr/bin/artisan-bootstrap hostport-peers --remembered
+ExecReload=/usr/sbin/nft -f /usr/lib/podraft/hostports.nft
+ExecReload=-/usr/bin/artisan-bootstrap hostport-peers --remembered
+
+[Install]
+WantedBy=multi-user.target
