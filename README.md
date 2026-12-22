@@ -234,7 +234,7 @@ and etcd 3.5.37, has not been booted.
 ## What is not verified yet
 
 * **The vulnerability gate fails**, so no release can be promoted. It went from 3541
-  matches to 242 findings that are real or not disproved, on 2026-12-22 with everything
+  matches to 243 findings that are real or not disproved, on 2026-12-22 with everything
   up to date. No update fixes any of them yet:
   * the kernel, 221 CVEs that Red Hat rates Important and has not fixed, about half of
     them in networking. New ones come out every week, so this will never be zero;
