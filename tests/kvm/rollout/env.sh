@@ -23,6 +23,11 @@ registry_up() {
   podman container exists c8b-registry && podman start c8b-registry >/dev/null ||
     podman run -d --name c8b-registry --pull=never --security-opt label=disable -p 127.0.0.1:443:5000 -v "$R/registry:/r:ro" -v "$R/registry/data:/var/lib/registry" \
       -e REGISTRY_HTTP_TLS_CERTIFICATE=/r/tls.crt -e REGISTRY_HTTP_TLS_KEY=/r/tls.key docker.io/library/registry:2 >/dev/null
+  for _ in $(seq 1 50); do
+    curl -fsS --cacert ca.crt --resolve "$REGISTRY:443:127.0.0.1" -o /dev/null "https://$REGISTRY/v2/" 2>/dev/null && return
+    sleep 0.2
+  done
+  echo "the registry does not answer; see: podman logs c8b-registry" >&2; return 1
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

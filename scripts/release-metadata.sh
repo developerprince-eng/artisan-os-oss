@@ -7,7 +7,7 @@ require_tool jq
 
 kernel="$(podman run --rm --entrypoint /bin/sh "$ref" -c 'ls /usr/lib/modules | head -n1')"
 podman_v="$(podman run --rm --entrypoint /usr/bin/podman "$ref" --version | awk '{print $3}')"
-artifacts="$(cat "$OUT"/*/artifact.json 2>/dev/null | jq -s . || echo '[]')"
+artifacts="$({ cat "$OUT"/*/artifact.json 2>/dev/null || true; } | jq -s .)" # none: []
 jq -n \
   --arg os "$OS_VERSION" --arg rocky "$ROCKY_VERSION" --arg arch "$ARCH" --arg image "$ref" \
   --arg kernel "$kernel" --arg podman "$podman_v" --arg created "$BUILD_TIME" \
