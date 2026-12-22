@@ -222,14 +222,29 @@ One restart of the eight hung in the guest's kernel after the OS had shut down, 
 the machine had to be reset by hand: `50-artisan.conf` now has the hardware watchdog
 do that after two minutes ([runbook](docs/runbooks/rollout.md)).
 
+[tests/kvm/cluster/hostports.sh](tests/kvm/cluster/hostports.sh), four nodes and a
+machine outside the cluster, on 2026-12-23 (132 checks):
+
+* on an image without the host-port firewall, that machine opens the apps' published
+  ports. After Hive updates the nodes to one with it, every port on every node refuses
+  it, and every gateway serves every app;
+* that holds with a node added, after a second update, after a restart while no etcd
+  answers, and with a node removed;
+* containers reach no published port on any node, nor on a machine the node does not
+  know, and still reach other ports;
+* rules installed by hand, with a wrong list of nodes, are replaced; so are a deleted
+  table and a damaged list. Hive does not run without the firewall;
+* a node that is only off stays in the list, and one deleted from Hive leaves it.
+
+On the same image, the 48 and 68 checks of the two cluster tests above passed again on
+2026-12-22.
+
 ## What is not verified yet
 
 * **The vulnerability gate.** `make scan` reports 223 critical and 3318 high
   findings for the image. Many may be false, because Go modules are matched
   whether or not the vulnerable code is used; nobody has gone through them. No
   release can be promoted until that is done.
-* The image does not include Hive's host-port firewall, so a published port can be
-  reached around the gateway. The rollout lab installs the rules on each node.
 * The watchdog resetting a node that hangs while restarting.
 * Updating a cluster with one etcd member: Hive never rolls out to it; update that
   node by hand with `bootc switch`.

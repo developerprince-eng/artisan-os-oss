@@ -44,7 +44,7 @@ test_image() { # test_image NAME FROM VERSION: sign and push FROM as a release
   note "test image $1: version $3, $(cat "$LAB/$1.digest")"
 }
 podman rm -f "$REGISTRY_NAME" >/dev/null 2>&1
-podman run -d --name "$REGISTRY_NAME" -p 127.0.0.1:5000:5000 docker.io/library/registry:2 >/dev/null || die "no registry"
+podman run -d --name "$REGISTRY_NAME" --network host -e REGISTRY_HTTP_ADDR=127.0.0.1:5000 docker.io/library/registry:2 >/dev/null || die "no registry"
 (cd "$LAB" && COSIGN_PASSWORD='' cosign generate-key-pair --output-key-prefix test-key >/dev/null 2>&1) || die "no signing key"
 install -d "$LAB/ctx" && cp "$HERE"/../milestone/{Containerfile,registries.conf,registries-d.yaml} "$LAB/test-key.pub" "$LAB/ctx/"
 test_image before "$BEFORE" 0.90.0
