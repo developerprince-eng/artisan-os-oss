@@ -139,6 +139,7 @@ are unsigned, and installed machines look for updates at
 * [0002 Pull-based maintenance protocol and at-most-once reboots](docs/adr/0002-pull-maintenance-protocol.md)
 * [0003 Node enrollment and identity](docs/adr/0003-node-enrollment-and-identity.md)
 * [0004 Cluster creation](docs/adr/0004-cluster-creation.md)
+* [0005 Release trust: versions, keys and registries](docs/adr/0005-release-trust.md)
 
 ## What has been verified
 

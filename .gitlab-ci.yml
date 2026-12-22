@@ -54,7 +54,7 @@ go-test:
 shellcheck:
   stage: test
   image: docker.io/koalaman/shellcheck-alpine:stable
-  script: [shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh]
+  script: [shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh tests/kvm/rollout/*.sh]
 
 .published:
   rules:
