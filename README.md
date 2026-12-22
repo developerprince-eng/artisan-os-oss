@@ -213,8 +213,8 @@ answering through every gateway, on 2026-12-22:
   image;
 * no signature, a wrong key, an older version, and a version that differs from the
   release record each halt the rollout, without a cordon or a restart;
-* a release whose gateway cannot start is rolled back by Hive within two minutes of
-  the restart, and the node stays cordoned for review;
+* a release whose gateway cannot start is rolled back by Hive after
+  `validate_timeout`, and the node stays cordoned for review;
 * the host firewall rules, the allowed registries and the trust policy survive.
 
 One restart of the eight hung in the guest's kernel after the OS had shut down, and
