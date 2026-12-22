@@ -199,16 +199,42 @@ clean install on 2026-12-14 (68 checks):
 * a machine installed from the ISO boots into Artisan OS, with SELinux enforcing
   and no failed units.
 
+[tests/kvm/rollout](tests/kvm/rollout/rollout.sh), three guests that are each a
+control-plane member and run workloads, with three routed apps from Artisan Cloud
+answering through every gateway, on 2026-12-22:
+
+* the release path from `make sbom` to `make promote` runs, **except that the
+  vulnerability gate fails**; it was overridden for the lab (see below);
+* a release signed with the first key, then one signed with the second, rolled
+  out across all three nodes, one at a time. An app was away only while it moved,
+  1.1 to 3.1 seconds each time, for clients that try another gateway. A gateway
+  was away for 24 to 28 seconds while its node restarted;
+* in the second rollout every app moved only after the next node had downloaded its
+  image;
+* no signature, a wrong key, an older version, and a version that differs from the
+  release record each halt the rollout, without a cordon or a restart;
+* a release whose gateway cannot start is rolled back by Hive within two minutes of
+  the restart, and the node stays cordoned for review;
+* the host firewall rules, the allowed registries and the trust policy survive.
+
+One restart of the eight hung in the guest's kernel after the OS had shut down, and
+the machine had to be reset by hand: `50-artisan.conf` now has the hardware watchdog
+do that after two minutes ([runbook](docs/runbooks/rollout.md)).
+
 ## What is not verified yet
 
-* The combined role, and draining workloads to another node.
-* Updating nodes of a cluster made with `create-cluster`. With one etcd member
-  Hive never rolls out to it; update that node by hand with `bootc switch`. A
-  rollout across three members is untested.
-* Certificate renewal (node certificates last two years) and etcd backup: neither
-  exists yet.
+* **The vulnerability gate.** `make scan` reports 223 critical and 3318 high
+  findings for the image. Many may be false, because Go modules are matched
+  whether or not the vulnerable code is used; nobody has gone through them. No
+  release can be promoted until that is done.
+* The image does not include Hive's host-port firewall, so a published port can be
+  reached around the gateway. The rollout lab installs the rules on each node.
+* The watchdog resetting a node that hangs while restarting.
+* Updating a cluster with one etcd member: Hive never rolls out to it; update that
+  node by hand with `bootc switch`.
+* Certificate renewal (node certificates last two years): it does not exist yet.
 * Secure Boot, bare metal, aarch64, and an xfs root.
-* `make sbom scan sign metadata promote`, the three-node suite in
-  `tests/kvm/run.sh`, and the signed release path of the GitLab pipeline.
-* Release signing: the RPMs are unsigned and the image ships no release key yet
-  (`/etc/pki/containers/artisan-release.pub`), so it trusts no Artisan image.
+* The three-node suite in `tests/kvm/run.sh`, and the signed release path of the
+  GitLab pipeline.
+* Release signing: the RPMs are unsigned, and the image ships no release key yet
+  (`security/keys/README.md`), so it trusts no Artisan image.
