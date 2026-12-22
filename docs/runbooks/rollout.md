@@ -28,3 +28,12 @@ A drain that cannot finish (pinned or unplaceable workloads) **pauses** the
 rollout instead of forcing evictions. Nodes hosting native operator databases
 pause it too: fail them over first, or create the rollout with
 `allow_operator_outage` after accepting the outage.
+
+## A node that does not come back
+
+The rollout waits for `reboot_timeout`, then marks the node **Recovery** and stops. Look at its console
+first. Seen in the lab: Rocky's 6.12 kernel can hang in the virtio network driver (`virtnet_poll`, "soft
+lockup") after the OS has shut down and unmounted its disks. The hardware watchdog then resets the
+machine two minutes later (`system.conf.d/50-artisan.conf`). A virtual machine needs a watchdog device
+for that (`iTCO_wdt` on QEMU's q35, or `i6300esb`); without one, reset it by hand. Either way the node
+boots the new release and the rollout goes on, if that happens within `reboot_timeout`.
