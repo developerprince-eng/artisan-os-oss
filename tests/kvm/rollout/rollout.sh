@@ -41,7 +41,7 @@ while [ $SECONDS -lt $end ]; do
   if [ "$now" != "$last" ]; then note "$now"; last=$now; fi
   case "$now" in
     Completed*) exit 0 ;;
-    Halted*) note "$(jq -r .message <<<"$body")"; exit 3 ;;
+    Halted*|Aborted*) note "$(jq -r ".message // .phase" <<<"$body")"; exit 3 ;;
     Paused*) note "$(jq -r .message <<<"$body")"; exit 4 ;;
     AwaitingApproval*) exit 5 ;;
   esac
