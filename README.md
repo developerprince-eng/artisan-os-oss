@@ -123,12 +123,12 @@ are unsigned, and installed machines look for updates at
 | `/etc/artisan` | node | Overrides of the vendor JSON; `bootstrap.json`, `node.env`, one-time `enrollment.token` or `join.json` (deleted after use). `cluster.env` and `pki/`: this node's certificates, and how it reaches Hive and etcd. |
 | `/etc/podraft` | node | `podraft-daemon.env` (etcd endpoints, TLS, flags) and `secrets.key`, over the defaults in `/usr/lib/podraft`. |
 | `/etc/etcd` | node | `etcd.env` (membership and TLS, over the single-member loopback defaults in `/usr/lib/etcd`) and `pki/`. |
-| `/var/lib/artisan` | node | `enrollment.json`, `identity/node.key` (0600), `credentials/hive.token` (0640, agent group), `maintenance/journal.json`, `quarantine.json`; `control-plane.json`, the Hive and etcd members the node knows, refreshed every five minutes; `cluster/member.json` on a control-plane node that joined, its progress; on the node that created the cluster, `cluster/` with its certificate authorities. Never reverted by a rollback. |
+| `/var/lib/artisan` | node | `enrollment.json`, `identity/node.key` (0600), `credentials/hive.token` (0640, agent group), `maintenance/journal.json`, `quarantine.json`; `control-plane.json`, the Hive and etcd members the node knows, refreshed every five minutes; `hostport-peers.json`, the nodes that may reach published ports; `cluster/member.json` on a control-plane node that joined, its progress; on the node that created the cluster, `cluster/` with its certificate authorities. Never reverted by a rollback. |
 | `/run/artisan` | runtime | Broker socket. |
 
 ## Operating it
 
-* [Create a cluster, enroll a node](docs/runbooks/enrollment.md)
+* [Create a cluster, enroll or remove a node](docs/runbooks/enrollment.md)
 * [Roll out an OS release](docs/runbooks/rollout.md)
 * [A rollout halted, or a node is in Recovery](docs/runbooks/recovery.md)
 * [Compatibility matrix](manifests/compatibility.json)
@@ -140,6 +140,7 @@ are unsigned, and installed machines look for updates at
 * [0003 Node enrollment and identity](docs/adr/0003-node-enrollment-and-identity.md)
 * [0004 Cluster creation](docs/adr/0004-cluster-creation.md)
 * [0005 Release trust: versions, keys and registries](docs/adr/0005-release-trust.md)
+* [0006 Host-port firewall](docs/adr/0006-host-port-firewall.md)
 
 ## What has been verified
 
