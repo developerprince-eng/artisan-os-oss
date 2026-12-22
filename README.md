@@ -36,7 +36,7 @@ Hub (UI) ──► Hive API ──► OSLM controller (leader only, fenced)
 | --- | --- | --- |
 | `artisan-bootstrap` | this repo, `cmd/` | First boot: preflight (clock, SELinux, x86-64-v3, disk, machine ID), node key, one-time-token enrollment, role services. Quarantines on refusal. Operators also run it to [create a cluster and add nodes](docs/runbooks/enrollment.md#first-control-plane-node). |
 | `artisan-os-agent` | this repo, `cmd/` | Unprivileged reconciler: reports booted/staged/rollback digests, boot ID and health; executes Stage / Activate / Rollback **at most once** per operation via a durable journal. |
-| `artisan-host-broker` | this repo, `cmd/` | The only root service after enrollment. Four typed methods; digest-pinned refs from allowlisted repositories only; peer UID checked with `SO_PEERCRED`. |
+| `artisan-host-broker` | this repo, `cmd/` | The only root service after enrollment. Five typed methods; digest-pinned refs from allowlisted repositories only; peer UID checked with `SO_PEERCRED`. |
 | OS Lifecycle Manager | Hive, `internal/oslm` | Releases, rollouts, enrollment, node identities; leader-run state machine with disruption budget, etcd quorum guard and fencing. `--enable-os-lifecycle`. |
 | OS Lifecycle page | Hub, `src/pages/OSLifecycle.tsx` | Node OS state, rollouts (approve/pause/resume/abort), releases, enrollment tokens. |
 
@@ -243,6 +243,16 @@ rollout lab as version 0.5.0, on a copy of the cluster above, on 2026-12-22:
 * all three nodes lost power at once and came back by themselves, with their data and apps;
 * etcd's JSON gateway is off, and GRUB on the disk is the new version.
 
+Staged images that only Hive's restart boots, on 2026-12-23, on another copy of that
+cluster, with this agent, broker and Hive put in place of the image's own:
+
+* a release whose version differs from the record was halted, the rollout aborted and the
+  node restarted by hand: it came back on 0.5.0, with its rollback deployment. The same
+  steps had booted the refused release the day before;
+* a node restarted while its rollout waited in *Preflight* came back on 0.5.0, and Hive
+  staged the release again. Aborted and restarted once more, it stayed on 0.5.0;
+* a release Hive did activate booted, failed its gateway check and was rolled back.
+
 ## What is not verified yet
 
 * **The vulnerability gate fails**, so no release can be promoted. It went from 3541
@@ -260,11 +270,15 @@ rollout lab as version 0.5.0, on a copy of the cluster above, on 2026-12-22:
   ([how](security/README.md#vulnerability-gate)).
 * The image does not include Hive's host-port firewall, so a published port can be
   reached around the gateway. The rollout lab installs the rules on each node.
-* **A refused release can still boot.** When Hive refuses a release because its version differs
-  from the record, the image stays staged on the node, and the next ordinary restart boots it.
-  In the lab that was a build with a broken gateway: nothing rolled it back, and Hive showed the
-  node as Ready. The image must still carry a valid signature. Nothing discards a staged image,
-  so a rollout aborted after *Stage* probably leaves one too.
+* **A refused release can still boot on a node that runs an older Artisan OS.** Nodes now hold a
+  staged image, and only the restart Hive asks for boots it. A node from before that boots it at
+  its next restart, also when the rollout was halted or aborted. That includes the rollout that
+  brings this change: if it ends early, discard the image by hand
+  ([how](docs/runbooks/recovery.md#discard-a-staged-image)). No image with the change has been
+  built and rolled out yet.
+* **Hive shows a node as Ready although a health check fails.** Ready only means that Hive's own
+  daemon answers. The agent reports a gateway that is down, but Hive looks at that only during a
+  rollout, so it keeps placing workloads there.
 * The watchdog resetting a node that hangs while restarting.
 * Updating a cluster with one etcd member: Hive never rolls out to it; update that
   node by hand with `bootc switch`.

@@ -31,7 +31,9 @@ import (
 // Host performs privileged actions (the broker client).
 type Host interface {
 	Inspect(ctx context.Context) (bootc.Status, error)
+	// Stage must leave ref held: only Activate may boot it.
 	Stage(ctx context.Context, op, ref string) error
+	Activate(ctx context.Context, op, ref string) error
 	Rollback(ctx context.Context, op string) error
 	Reboot(ctx context.Context, op string) error
 }
@@ -303,6 +305,8 @@ func (a *Agent) stage(ctx context.Context, state *journal.State, obs observed, r
 		a.finish(state, journal.PhaseFailed, "inspect after staging: "+err.Error())
 	case slots.Staged == nil || slots.Staged.Digest != target:
 		a.finish(state, journal.PhaseFailed, fmt.Sprintf("staged deployment is %v, expected %s", stagedDigest(slots), target))
+	case !slots.StagedHeld:
+		a.finish(state, journal.PhaseFailed, "staged "+target+" but it is not held: the next restart boots it")
 	default:
 		a.finish(state, journal.PhaseSucceeded, "staged "+target)
 	}
@@ -326,7 +330,7 @@ func (a *Agent) activate(ctx context.Context, state *journal.State, obs observed
 		a.finish(state, journal.PhaseFailed, fmt.Sprintf("cannot activate: staged deployment is %s, expected %s", stagedDigest(obs.slots), target))
 		return a.Journal.Save(*state)
 	}
-	return a.rebootNow(ctx, state, obs, req.OperationID)
+	return a.rebootNow(ctx, state, obs, func() error { return a.Host.Activate(ctx, req.OperationID, req.TargetImage) })
 }
 
 func (a *Agent) rollback(ctx context.Context, state *journal.State, obs observed, req v1alpha1.MaintenanceRequest) error {
@@ -346,12 +350,12 @@ func (a *Agent) rollback(ctx context.Context, state *journal.State, obs observed
 		a.finish(state, journal.PhaseFailed, "selecting rollback deployment failed: "+err.Error())
 		return a.Journal.Save(*state)
 	}
-	return a.rebootNow(ctx, state, obs, req.OperationID)
+	return a.rebootNow(ctx, state, obs, func() error { return a.Host.Reboot(ctx, req.OperationID) })
 }
 
 // rebootNow journals the reboot with the current boot ID, durably, and
 // only then asks for it.
-func (a *Agent) rebootNow(ctx context.Context, state *journal.State, obs observed, op string) error {
+func (a *Agent) rebootNow(ctx context.Context, state *journal.State, obs observed, reboot func() error) error {
 	state.Current.Phase = journal.PhaseRebootIssued
 	state.Current.BootIDBefore = obs.bootID
 	state.Current.Message = "reboot requested"
@@ -361,7 +365,7 @@ func (a *Agent) rebootNow(ctx context.Context, state *journal.State, obs observe
 	}
 	// Report before the reboot so Hive sees the request was taken.
 	_ = a.report(ctx, *state, obs)
-	if err := a.Host.Reboot(ctx, op); err != nil {
+	if err := reboot(); err != nil {
 		a.finish(state, journal.PhaseFailed, "reboot request failed: "+err.Error())
 		return a.Journal.Save(*state)
 	}
