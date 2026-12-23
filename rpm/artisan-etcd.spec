@@ -91,6 +91,10 @@ ETCD_ADVERTISE_CLIENT_URLS=http://127.0.0.1:2379
 # without bound.
 ETCD_AUTO_COMPACTION_MODE=periodic
 ETCD_AUTO_COMPACTION_RETENTION=1h
+# Hive and etcdctl speak gRPC. The JSON gateway in front of it is not used, and
+# its library has a flaw without a fix (CVE-2026-37236,
+# security/vulnerability-exceptions.json).
+ETCD_ENABLE_GRPC_GATEWAY=false
 ENV
 echo 'u etcd - "etcd key-value store" /var/lib/etcd /usr/sbin/nologin' > etcd.sysusers
 echo 'd /var/lib/etcd 0700 etcd etcd -' > etcd.tmpfiles

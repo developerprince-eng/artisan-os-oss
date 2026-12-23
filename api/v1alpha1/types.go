@@ -38,7 +38,8 @@ type Action string
 // Maintenance actions.
 const (
 	// ActionStage downloads and stages TargetImage as the next deployment
-	// while workloads keep running. It never reboots.
+	// while workloads keep running. It never reboots, and no other restart
+	// boots the image either: only Activate does.
 	ActionStage Action = "Stage"
 	// ActionActivate reboots into the staged deployment. Hive issues it
 	// only after the node is cordoned and drained.

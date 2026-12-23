@@ -25,8 +25,21 @@ type fakeHost struct {
 	inspectErr          error
 	staged, rollbacks   int
 	reboots             int
-	// stageTo is what Stage puts in the staged slot.
+	// stageTo is what Stage puts in the staged slot; unheld stages it so that
+	// any restart boots it, as before Artisan OS held staged images.
 	stageTo string
+	unheld  bool
+}
+
+// restart is a restart nobody asked Hive for: it boots the staged image unless
+// that is held, and the staged slot is empty afterwards (seen on bootc 1.17).
+func (f *fixture) restart(boot string) {
+	f.info.boot = boot
+	if s := f.host.slots.Staged; s != nil && !f.host.slots.StagedHeld {
+		old := f.host.slots.Booted
+		f.host.slots.Booted, f.host.slots.Rollback = *s, &old
+	}
+	f.host.slots.Staged, f.host.slots.StagedHeld = nil, false
 }
 
 func (h *fakeHost) Inspect(context.Context) (bootc.Status, error) { return h.slots, h.inspectErr }
@@ -40,7 +53,15 @@ func (h *fakeHost) Stage(_ context.Context, _, ref string) error {
 		d = v1alpha1.DigestOf(ref)
 	}
 	h.slots.Staged = &v1alpha1.Deployment{Image: ref, Digest: d}
+	h.slots.StagedHeld = !h.unheld
 	return nil
+}
+func (h *fakeHost) Activate(context.Context, string, string) error {
+	h.reboots++
+	if h.rebootErr == nil {
+		h.slots.StagedHeld = false
+	}
+	return h.rebootErr
 }
 func (h *fakeHost) Rollback(context.Context, string) error { h.rollbacks++; return nil }
 func (h *fakeHost) Reboot(context.Context, string) error   { h.reboots++; return h.rebootErr }
@@ -399,4 +420,54 @@ type cancelHive struct {
 func (c *cancelHive) GetMaintenance(ctx context.Context, n string) (*v1alpha1.MaintenanceRequest, error) {
 	c.cancel()
 	return c.fakeHive.GetMaintenance(ctx, n)
+}
+
+func TestOnlyActivateBootsAStagedImage(t *testing.T) {
+	previous := &v1alpha1.Deployment{Digest: "sha256:" + strings.Repeat("0", 64)}
+	staged := func(t *testing.T) *fixture {
+		f := newFixture()
+		f.host.slots.Rollback = previous
+		f.hive.req = request("op-stage", v1alpha1.ActionStage, 1)
+		f.reconcile(t)
+		if lo := f.hive.last().LastOperation; lo.State != v1alpha1.OperationSucceeded || f.hive.last().Staged == nil {
+			t.Fatalf("not staged: %+v", lo)
+		}
+		return f
+	}
+
+	// Hive refused the release or the rollout was aborted: the request is gone.
+	f := staged(t)
+	f.hive.req = nil
+	f.restart("boot-2")
+	f.reconcile(t)
+	if st := f.hive.last(); st.Booted.Digest != digA || st.Staged != nil || st.Rollback != previous {
+		t.Fatalf("after a restart: %+v", st)
+	}
+
+	// A later Activate does not pretend: the image is not there any more.
+	f.hive.req = request("op-act", v1alpha1.ActionActivate, 1)
+	f.reconcile(t)
+	if lo := f.hive.last().LastOperation; lo.State != v1alpha1.OperationFailed || f.host.reboots != 0 {
+		t.Fatalf("reboots=%d last=%+v", f.host.reboots, lo)
+	}
+
+	// The restart Hive asks for does boot it.
+	f = staged(t)
+	f.hive.req = request("op-act", v1alpha1.ActionActivate, 1)
+	f.reconcile(t)
+	f.restart("boot-2")
+	f.reconcile(t)
+	if st := f.hive.last(); st.Booted.Digest != digB || st.LastOperation.State != v1alpha1.OperationSucceeded {
+		t.Fatalf("after Activate: %+v", st)
+	}
+}
+
+func TestStagingWithoutAHoldFails(t *testing.T) {
+	f := newFixture()
+	f.host.unheld = true
+	f.hive.req = request("op-1", v1alpha1.ActionStage, 1)
+	f.reconcile(t)
+	if lo := f.hive.last().LastOperation; lo.State != v1alpha1.OperationFailed || !strings.Contains(lo.Message, "not held") {
+		t.Fatalf("last = %+v", lo)
+	}
 }

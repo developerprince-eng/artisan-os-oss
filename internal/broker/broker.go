@@ -1,7 +1,7 @@
 // Package broker is the privileged host-action broker. It is the only Artisan
 // component that runs as root after enrollment, and it exposes a tiny,
-// typed RPC over a Unix socket: Inspect, Stage, Rollback and Reboot. There
-// is no generic command, image references must be digest-pinned, come from
+// typed RPC over a Unix socket: Inspect, Stage, Activate, Rollback and
+// Reboot. There is no generic command, image references must be digest-pinned, come from
 // an allowlisted repository and hold no older version than the booted one,
 // and only the peer the policy names (the OS agent's UID) may connect.
 package broker
@@ -29,6 +29,7 @@ const DefaultSocket = "/run/artisan/host-broker.sock"
 const (
 	MethodInspect  = "Inspect"
 	MethodStage    = "Stage"
+	MethodActivate = "Activate"
 	MethodRollback = "Rollback"
 	MethodReboot   = "Reboot"
 )
@@ -55,7 +56,10 @@ type Provider interface {
 	Inspect(ctx context.Context) (bootc.Status, error)
 	// ImageVersion reads the version inside the digest-pinned image itself.
 	ImageVersion(ctx context.Context, ref string) (string, error)
+	// Stage leaves the image held: a restart does not boot it.
 	Stage(ctx context.Context, ref string) error
+	Hold(ctx context.Context) error
+	Release(ctx context.Context) error
 	Rollback(ctx context.Context) error
 }
 
@@ -225,6 +229,9 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			s.logf("host-broker: op=%s staging %s", req.OperationID, req.Image)
 			err = s.Provider.Stage(ctx, req.Image)
 		}
+	case MethodActivate:
+		s.logf("host-broker: op=%s activating %s", req.OperationID, req.Image)
+		err = s.activate(ctx, req.Image)
 	case MethodRollback:
 		s.logf("host-broker: op=%s selecting rollback deployment", req.OperationID)
 		err = s.Provider.Rollback(ctx)
@@ -239,6 +246,30 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		return Response{Error: err.Error()}
 	}
 	return Response{OK: true}
+}
+
+// activate reboots into ref, which must be the staged image. This is the only
+// way out of the hold Stage puts on it.
+func (s *Server) activate(ctx context.Context, ref string) error {
+	st, err := s.Provider.Inspect(ctx)
+	if err != nil {
+		return fmt.Errorf("read the staged image: %w", err)
+	}
+	if want := v1alpha1.DigestOf(ref); want == "" || st.Staged == nil || st.Staged.Digest != want {
+		return fmt.Errorf("%w: %q is not the staged image", ErrDenied, ref)
+	}
+	if err := s.Provider.Release(ctx); err != nil {
+		return fmt.Errorf("release the staged image: %w", err)
+	}
+	err = s.Rebooter.Reboot(ctx)
+	if err == nil {
+		return nil
+	}
+	// The operation has failed, so a later restart must not finish it.
+	if holdErr := s.Provider.Hold(context.WithoutCancel(ctx)); holdErr != nil {
+		return fmt.Errorf("%w; the staged image boots at the next restart, holding it again failed: %v", err, holdErr)
+	}
+	return err
 }
 
 // checkVersion refuses an image older than the booted one. A signature never
@@ -320,9 +351,15 @@ func (c Client) Inspect(ctx context.Context) (bootc.Status, error) {
 	return *resp.Status, nil
 }
 
-// Stage stages ref for the next boot.
+// Stage stages ref; only Activate boots it.
 func (c Client) Stage(ctx context.Context, op, ref string) error {
 	_, err := c.call(ctx, Request{Method: MethodStage, Image: ref, OperationID: op})
+	return err
+}
+
+// Activate reboots the host into ref, which must be staged.
+func (c Client) Activate(ctx context.Context, op, ref string) error {
+	_, err := c.call(ctx, Request{Method: MethodActivate, Image: ref, OperationID: op})
 	return err
 }
 

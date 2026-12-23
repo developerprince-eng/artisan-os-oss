@@ -17,6 +17,15 @@ Before you start: take a backup of Hive's state and check that it opens (Hive's
 4. After the canary, review it and **Approve**. **Pause** stops before the
    next action; **Abort** stops for good and leaves nodes as they are.
 
+A staged release boots only at the restart Hive asks for. After any other restart the node runs what it ran
+before and the staged image is gone, so a release that was refused or aborted never boots by itself. If the
+rollout is still waiting in *Preflight*, Hive stages it again. If the node was already draining, the rollout
+halts with "cannot activate" and the node stays cordoned: uncordon it, abort, and start a new rollout.
+
+**Nodes that run an Artisan OS from before this was added** boot a staged image at their next restart,
+whatever causes it. That includes the rollout that brings the change. If it ends early there, discard the
+image before anything restarts the node ([how](recovery.md#discard-a-staged-image)).
+
 Workloads leave a node once another one has downloaded their image, and the node
 restarts only when they run there. If one does not, the rollout **pauses** and
 names it.

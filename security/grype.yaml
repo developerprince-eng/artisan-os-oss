@@ -1,7 +1,7 @@
-# Vulnerability gate. Exceptions need an ID, a justification and an expiry;
-# expired exceptions fail the build again.
-fail-on-severity: high
+# Scanner settings of `make scan`. Nothing is ignored or filtered here: grype
+# reports everything, and cmd/artisan-vulngate fails on what is High or Critical
+# unless security/vulnerability-exceptions.json excuses it. Passing this file
+# also keeps a ~/.grype.yaml on the build machine from adding ignore rules.
 ignore: []
-#  - vulnerability: CVE-2026-00000
-#    reason: "not reachable: package not used at runtime"   # justification
-#    expires: 2027-01-31                                    # review date
+only-fixed: false
+only-notfixed: false

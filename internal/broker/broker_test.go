@@ -19,6 +19,10 @@ type fakeProvider struct {
 	err            error
 	booted, image  string // versions; empty means 0.1.0 and 0.2.0
 	imageErr       error
+	// slot is the staged deployment, held whether a restart skips it.
+	slot                *v1alpha1.Deployment
+	held                bool
+	releaseErr, holdErr error
 }
 
 func or(s, def string) string {
@@ -29,7 +33,19 @@ func or(s, def string) string {
 }
 
 func (p *fakeProvider) Inspect(context.Context) (bootc.Status, error) {
-	return bootc.Status{Booted: v1alpha1.Deployment{Digest: "sha256:aa", Version: or(p.booted, "0.1.0")}}, p.err
+	return bootc.Status{Booted: v1alpha1.Deployment{Digest: "sha256:aa", Version: or(p.booted, "0.1.0")}, Staged: p.slot, StagedHeld: p.held}, p.err
+}
+func (p *fakeProvider) Hold(context.Context) error {
+	if p.holdErr == nil {
+		p.held = true
+	}
+	return p.holdErr
+}
+func (p *fakeProvider) Release(context.Context) error {
+	if p.releaseErr == nil {
+		p.held = false
+	}
+	return p.releaseErr
 }
 func (p *fakeProvider) ImageVersion(context.Context, string) (string, error) {
 	return or(p.image, "0.2.0"), p.imageErr
@@ -37,9 +53,12 @@ func (p *fakeProvider) ImageVersion(context.Context, string) (string, error) {
 func (p *fakeProvider) Stage(context.Context, string) error { p.staged++; return p.err }
 func (p *fakeProvider) Rollback(context.Context) error      { p.rolled++; return p.err }
 
-type fakeRebooter struct{ n int }
+type fakeRebooter struct {
+	n   int
+	err error
+}
 
-func (r *fakeRebooter) Reboot(context.Context) error { r.n++; return nil }
+func (r *fakeRebooter) Reboot(context.Context) error { r.n++; return r.err }
 
 func newServer() (*Server, *fakeProvider, *fakeRebooter) {
 	p, r := &fakeProvider{}, &fakeRebooter{}
@@ -190,5 +209,51 @@ func TestServeAndDialErrors(t *testing.T) {
 	}
 	if _, err := PeerUID(nil); err == nil {
 		t.Fatal("PeerUID on a non-unix conn must fail")
+	}
+}
+
+func TestActivateIsTheOnlyWayOutOfTheHold(t *testing.T) {
+	ctx := context.Background()
+	other := "registry.example/artisan/os@sha256:" + strings.Repeat("e", 64)
+	staged := func() (*Server, *fakeProvider, *fakeRebooter) {
+		s, p, r := newServer()
+		p.slot, p.held = &v1alpha1.Deployment{Digest: v1alpha1.DigestOf(goodRef)}, true
+		return s, p, r
+	}
+
+	s, p, r := staged()
+	c := pipeClient(t, s)
+	for _, ref := range []string{other, "", "registry.example/artisan/os:latest"} {
+		if err := c.Activate(ctx, "op", ref); err == nil || !p.held || r.n != 0 {
+			t.Fatalf("activate %q: %v, held %v, reboots %d", ref, err, p.held, r.n)
+		}
+	}
+	if err := c.Activate(ctx, "op", goodRef); err != nil || p.held || r.n != 1 {
+		t.Fatalf("activate: %v, held %v, reboots %d", err, p.held, r.n)
+	}
+
+	// Nothing staged.
+	s, p, r = staged()
+	p.slot = nil
+	if err := pipeClient(t, s).Activate(ctx, "op", goodRef); err == nil || r.n != 0 {
+		t.Fatalf("activate without a staged image: %v, reboots %d", err, r.n)
+	}
+
+	// An image that cannot be released is not worth a restart.
+	s, p, r = staged()
+	p.releaseErr = errors.New("bootc failed")
+	if err := pipeClient(t, s).Activate(ctx, "op", goodRef); err == nil || r.n != 0 {
+		t.Fatalf("release failed: %v, reboots %d", err, r.n)
+	}
+
+	// A restart that was refused leaves the image held again, or says it is not.
+	s, p, r = staged()
+	r.err = errors.New("systemd said no")
+	if err := pipeClient(t, s).Activate(ctx, "op", goodRef); !strings.Contains(errString(err), "systemd said no") || !p.held {
+		t.Fatalf("reboot failed: %v, held %v", err, p.held)
+	}
+	p.holdErr = errors.New("ostree failed")
+	if err := pipeClient(t, s).Activate(ctx, "op", goodRef); !strings.Contains(errString(err), "boots at the next restart") {
+		t.Fatalf("hold failed: %v", err)
 	}
 }
