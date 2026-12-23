@@ -179,6 +179,38 @@ func (c *Client) Enroll(ctx context.Context, req v1alpha1.EnrollmentRequest) (v1
 	return resp, err
 }
 
+// RequestCertificate asks for this node's certificate, with its own identity.
+func (c *Client) RequestCertificate(ctx context.Context, node, csr string) error {
+	_, err := c.do(ctx, http.MethodPost, nodePath(node, "certificate"), map[string]string{"csr": csr}, nil)
+	return err
+}
+
+// CollectCertificate returns what the signer and Hive answered, or nil while
+// the request waits.
+func (c *Client) CollectCertificate(ctx context.Context, node string) (*v1alpha1.NodeMaterial, error) {
+	var m v1alpha1.NodeMaterial
+	code, err := c.do(ctx, http.MethodGet, nodePath(node, "certificate"), nil, &m)
+	if err != nil || code == http.StatusNoContent {
+		return nil, err
+	}
+	return &m, nil
+}
+
+const certificateRequests = "/api/v1/os/certificate-requests"
+
+// CertificateRequests lists the requests waiting for the signer.
+func (c *Client) CertificateRequests(ctx context.Context) ([]v1alpha1.CertificateRequest, error) {
+	var out []v1alpha1.CertificateRequest
+	_, err := c.do(ctx, http.MethodGet, certificateRequests, nil, &out)
+	return out, err
+}
+
+// AnswerCertificate sends the signer's answer for node.
+func (c *Client) AnswerCertificate(ctx context.Context, node string, s v1alpha1.SignedCertificate) error {
+	_, err := c.do(ctx, http.MethodPut, certificateRequests+"/"+url.PathEscape(node), s, nil)
+	return err
+}
+
 // Healthy reports whether the daemon's API answers.
 func (c *Client) Healthy(ctx context.Context) error {
 	_, err := c.do(ctx, http.MethodGet, "/healthz", nil, nil)
@@ -210,6 +242,27 @@ func (c *Client) EnrolledNode(ctx context.Context, node string) (*EnrolledNode, 
 func (c *Client) Decommission(ctx context.Context, node string) error {
 	_, err := c.do(ctx, http.MethodDelete, "/api/v1/os/nodes/"+url.PathEscape(node), nil, nil)
 	return err
+}
+
+// CreateServiceAccount creates an account bound to role and returns its token.
+// It needs an administrator's token.
+func (c *Client) CreateServiceAccount(ctx context.Context, name, role, description string) (string, error) {
+	// The binding first: an account without rights is harmless, but its token
+	// is shown only once.
+	binding := map[string]any{"role_ref": role, "subjects": []map[string]string{{"kind": "ServiceAccount", "name": name}}}
+	if _, err := c.do(ctx, http.MethodPut, "/api/v1/rolebindings/"+url.PathEscape(name), binding, nil); err != nil {
+		return "", err
+	}
+	var resp struct {
+		Token string `json:"token"`
+	}
+	if _, err := c.do(ctx, http.MethodPost, "/api/v1/serviceaccounts", map[string]string{"name": name, "description": description}, &resp); err != nil {
+		return "", err
+	}
+	if resp.Token == "" {
+		return "", errors.New("hive returned no service account token")
+	}
+	return resp.Token, nil
 }
 
 // CreateEnrollmentToken issues a one-time token that enrolls only node, in

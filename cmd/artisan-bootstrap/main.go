@@ -81,6 +81,9 @@ func join() error {
 		if err := joiner.Discard(e); err != nil {
 			log.Printf("warning: %v", err)
 		}
+		if err := certificates(p).Collect(ctx, e); err != nil {
+			return err
+		}
 		return etcd.Join(ctx)
 	}
 

@@ -1,11 +1,13 @@
 # Enroll an Artisan OS node
 
-There are three cases:
+There are four cases:
 
 * [No cluster yet](#first-control-plane-node): create one on its first node.
 * [A cluster made by `create-cluster`](#add-a-node-with-a-join-file): add
   nodes with a join file. A cluster you rely on needs
   [three control-plane nodes](#grow-to-three-control-plane-nodes).
+* [Workers that are virtual machines, made by a program](#let-workers-get-their-certificate-by-enrolling):
+  they join with a token alone, and no secret of the cluster passes through the hypervisor.
 * [A Hive that runs elsewhere](#join-with-an-enrollment-token), set up by other
   means: join with an enrollment token and your own etcd settings.
 
@@ -179,6 +181,29 @@ up, so do not put this off.
 3. Reinstall the machine and add it again with `add-node`. It may keep its name
    and address.
 
+## Let workers get their certificate by enrolling
+
+A join file opens the whole cluster, so it must not go into a virtual machine's seed or task. Workers can
+do without one ([ADR 0007](../adr/0007-certificates-by-enrolling.md)). Once, on the node that ran
+`create-cluster`:
+
+```bash
+sudo artisan-bootstrap enable-signer
+journalctl -u artisan-cert-signer
+```
+
+It lets the certificate authority answer enrolled workers by itself. For each worker:
+
+1. Issue a token with a `setup` that has the node's `address`, and the machine's `system_uuid` (Hive's
+   [os-lifecycle.md](https://github.com/developerprince-eng/artisan-hive-container-cluster-solution/blob/main/docs/os-lifecycle.md#nodes-set-up-by-their-token)).
+   Keep its life short: 15 minutes is enough for a boot.
+2. Give the machine a host name, that fixed address, and in `/etc/artisan`: `bootstrap.json` with
+   `hive_url` and `ca_file`, the cluster's CA certificate, and `enrollment.token` (mode 0600).
+3. Boot it. It enrolls, makes its own key, and waits for its certificate: `journalctl -u artisan-bootstrap`.
+
+The node has 30 minutes from enrolling to get its certificate. After that, remove it and start again with a new
+machine or a reinstalled one.
+
 ## Let a node run images from another registry
 
 A node pulls workload images only from the registries its image lists. Allow more
@@ -232,7 +257,7 @@ sudo systemctl reenable artisan-hostports
 ## If it is quarantined
 
 `/var/lib/artisan/quarantine.json` holds the reason (failed preflight,
-refused token, cloned machine ID). The service has stopped retrying and has
+refused token, cloned machine ID, a disk that was restored or copied to another machine). The service has stopped retrying and has
 failed with status 77. Fix the cause, issue a new token if the
 old one was used or expired (for a node with a join file: delete the node's
 `join.json` and make a new one with `add-node`), then remove the file and `systemctl restart

@@ -258,6 +258,9 @@ type EnrollmentRequest struct {
 	OSVersion string `json:"os_version,omitempty"`
 	// BootedDigest lets Hive refuse an image it does not know.
 	BootedDigest string `json:"booted_digest,omitempty"`
+	// SystemUUID is the machine's DMI product UUID. A token made for one
+	// machine is refused on any other.
+	SystemUUID string `json:"system_uuid,omitempty"`
 }
 
 // Validate checks the request's shape.
@@ -288,6 +291,29 @@ type EnrollmentResponse struct {
 	Token       string    `json:"token"`
 	EnrolledAt  time.Time `json:"enrolled_at"`
 	ClusterName string    `json:"cluster_name,omitempty"`
+	// Address is set when the node gets its certificate from Hive, and is the
+	// address that certificate is for.
+	Address string `json:"address,omitempty"`
+}
+
+// NodeMaterial is what an enrolled node collects from Hive to run its daemon.
+type NodeMaterial struct {
+	SignedCertificate
+	SecretsKey string `json:"secrets_key"`
+}
+
+// SignedCertificate is the signer's answer to a node's certificate request.
+type SignedCertificate struct {
+	Certificate   string   `json:"certificate"`
+	ClusterCA     string   `json:"cluster_ca"`
+	EtcdEndpoints []string `json:"etcd_endpoints"`
+}
+
+// CertificateRequest is a node's request as the signer sees it.
+type CertificateRequest struct {
+	Node    string `json:"node"`
+	Address string `json:"address"`
+	CSR     string `json:"csr"`
 }
 
 // ReleaseMetadata describes one built Artisan OS image (blueprint §4.3).

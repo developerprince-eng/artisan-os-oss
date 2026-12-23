@@ -143,6 +143,7 @@ are unsigned, and installed machines look for updates at
 * [0004 Cluster creation](docs/adr/0004-cluster-creation.md)
 * [0005 Release trust: versions, keys and registries](docs/adr/0005-release-trust.md)
 * [0006 Host-port firewall](docs/adr/0006-host-port-firewall.md)
+* [0007 Certificates by enrolling, and copied disks](docs/adr/0007-certificates-by-enrolling.md)
 
 ## What has been verified
 

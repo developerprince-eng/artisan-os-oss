@@ -42,6 +42,7 @@ install -Dm0755 bin/artisan-host-broker %{buildroot}%{_bindir}/artisan-host-brok
 install -Dm0755 bin/artisan-os-agent    %{buildroot}%{_bindir}/artisan-os-agent
 install -Dm0644 -t %{buildroot}%{_unitdir} rootfs/usr/lib/systemd/system/artisan-*
 install -Dm0644 -t %{buildroot}%{_unitdir}/podraft-daemon.service.d rootfs/usr/lib/systemd/system/podraft-daemon.service.d/*
+install -Dm0644 -t %{buildroot}%{_unitdir}/nginx.service.d rootfs/usr/lib/systemd/system/nginx.service.d/*
 install -Dm0644 rootfs/usr/lib/systemd/system-preset/80-artisan.preset %{buildroot}%{_presetdir}/80-artisan.preset
 install -Dm0644 rootfs/usr/lib/sysusers.d/artisan.conf %{buildroot}%{_sysusersdir}/artisan.conf
 install -Dm0644 rootfs/usr/lib/tmpfiles.d/artisan.conf %{buildroot}%{_tmpfilesdir}/artisan.conf
@@ -61,15 +62,16 @@ install -Dm0644 rootfs/usr/share/pixmaps/artisan-os.png %{buildroot}%{_datadir}/
 install -Dm0644 README.md %{buildroot}%{_docdir}/%{name}/README.md
 
 %post
-%systemd_post artisan-bootstrap.service artisan-host-broker.socket artisan-image-trust.service artisan-os-agent.service artisan-postboot-health.service artisan-control-plane.timer artisan-hostports.service artisan-hostport-peers.timer artisan-boot-theme.service
+%systemd_post artisan-bootstrap.service artisan-host-broker.socket artisan-image-trust.service artisan-os-agent.service artisan-postboot-health.service artisan-control-plane.timer artisan-hostports.service artisan-hostport-peers.timer artisan-boot-theme.service artisan-cert-signer.service
 
 %preun
-%systemd_preun artisan-control-plane.timer artisan-hostport-peers.timer artisan-os-agent.service artisan-host-broker.socket artisan-host-broker.service
+%systemd_preun artisan-cert-signer.service artisan-control-plane.timer artisan-hostport-peers.timer artisan-os-agent.service artisan-host-broker.socket artisan-host-broker.service
 
 %files
 %{_bindir}/artisan-*
 %{_unitdir}/artisan-*
 %{_unitdir}/podraft-daemon.service.d
+%{_unitdir}/nginx.service.d
 %{_presetdir}/80-artisan.preset
 %{_sysusersdir}/artisan.conf
 %{_tmpfilesdir}/artisan.conf

@@ -58,6 +58,8 @@ type Systemd interface {
 // HostInfo is what bootstrap reads about the host.
 type HostInfo interface {
 	MachineID() (string, error)
+	// SystemUUID is empty on machines that have none of their own.
+	SystemUUID() string
 	OSVersion() string
 	SELinuxEnforcing() bool
 	CPUFlags() map[string]bool
@@ -77,6 +79,12 @@ type Enrollment struct {
 	CAFile        string    `json:"ca_file,omitempty"`
 	AllowInsecure bool      `json:"allow_insecure,omitempty"`
 	EnrolledAt    time.Time `json:"enrolled_at"`
+	// SystemUUID is the machine the node enrolled on. Enrollments from before
+	// it existed have none, and are compared by machine ID only.
+	SystemUUID string `json:"system_uuid,omitempty"`
+	// CertificateAddress is set when the node collects its certificate from
+	// Hive (ADR 0007), and is the address it is for.
+	CertificateAddress string `json:"certificate_address,omitempty"`
 }
 
 // Quarantine records why the node was quarantined.
@@ -277,6 +285,11 @@ func (b *Bootstrapper) verify(e Enrollment) error {
 	if e.MachineID != mid {
 		return fmt.Errorf("enrollment belongs to machine %s, this is %s (cloned disk?)", e.MachineID, mid)
 	}
+	// The machine ID is on the disk and is copied with it, by a restored backup
+	// for example. The UUID belongs to the machine.
+	if id := b.Info.SystemUUID(); e.SystemUUID != "" && id != e.SystemUUID {
+		return fmt.Errorf("this node enrolled on the machine with UUID %s, this one has %q (copied or restored disk?)", e.SystemUUID, id)
+	}
 	if _, err := os.Stat(b.path(tokenFile)); err != nil {
 		return fmt.Errorf("node credentials missing: %w", err)
 	}
@@ -315,7 +328,7 @@ func (b *Bootstrapper) enroll(ctx context.Context) (Enrollment, error) {
 	}
 	req := v1alpha1.EnrollmentRequest{
 		APIVersion: v1alpha1.APIVersion, Token: token, Node: node, MachineID: mid,
-		PublicKey: pub, OSVersion: b.Info.OSVersion(),
+		PublicKey: pub, OSVersion: b.Info.OSVersion(), SystemUUID: b.Info.SystemUUID(),
 	}
 	if err := req.Validate(); err != nil {
 		return Enrollment{}, b.quarantine(err.Error())
@@ -345,6 +358,7 @@ func (b *Bootstrapper) enroll(ctx context.Context) (Enrollment, error) {
 	e := Enrollment{
 		APIVersion: v1alpha1.APIVersion, Node: node, Role: resp.Role, ServiceAccount: resp.ServiceAccount,
 		MachineID: mid, PublicKey: pub, HiveURL: b.HiveURL, CAFile: b.CAFile, AllowInsecure: b.AllowInsecure, EnrolledAt: resp.EnrolledAt,
+		SystemUUID: req.SystemUUID, CertificateAddress: resp.Address,
 	}
 	// Readable by the unprivileged agent: it holds no secret.
 	if err := fsutil.WriteJSONAtomic(b.path(enrollmentFile), e, 0o644); err != nil {
@@ -413,4 +427,9 @@ func loadPublicKey(path string) (string, error) {
 		return "", fmt.Errorf("node public key %s is malformed", path)
 	}
 	return enc, nil
+}
+
+// NodeTokenFile is where an enrolled node keeps its credential for Hive.
+func NodeTokenFile(stateDir string) string {
+	return filepath.Join(stateDir, filepath.FromSlash(tokenFile))
 }

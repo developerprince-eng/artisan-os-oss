@@ -75,21 +75,79 @@ func IssueNode(ca Pair, node, address string, now time.Time) (Pair, error) {
 	if node == "" || ip == nil {
 		return Pair{}, fmt.Errorf("node certificate needs a name and an IP address, got %q and %q", node, address)
 	}
-	signer, err := tls.X509KeyPair(ca.Cert, ca.Key)
-	if err != nil {
-		return Pair{}, fmt.Errorf("load certificate authority: %w", err)
-	}
-	caCert, err := x509.ParseCertificate(signer.Certificate[0])
-	if err != nil {
-		return Pair{}, err
-	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return Pair{}, err
 	}
-	sn, err := serial()
+	der, err := signNode(ca, node, ip, &key.PublicKey, now)
 	if err != nil {
 		return Pair{}, err
+	}
+	return encode(der, key)
+}
+
+// NewRequest makes a key and node's certificate request for it.
+func NewRequest(node string) (csr, key []byte, err error) {
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	kder, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		return nil, nil, err
+	}
+	csr, err = request(node, k)
+	return csr, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kder}), err
+}
+
+func request(node string, key any) ([]byte, error) {
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: node}}, key)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}), nil
+}
+
+// SignRequest signs the key in csr for node at address. The names come from
+// the caller; csr only proves that the node holds the key.
+func SignRequest(ca Pair, csr []byte, node, address string, now time.Time) ([]byte, error) {
+	block, _ := pem.Decode(bytes.TrimSpace(csr))
+	if block == nil || block.Type != "CERTIFICATE REQUEST" {
+		return nil, errors.New("no PEM certificate request")
+	}
+	req, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	if err := req.CheckSignature(); err != nil {
+		return nil, fmt.Errorf("certificate request: %w", err)
+	}
+	if key, ok := req.PublicKey.(*ecdsa.PublicKey); !ok || key.Curve != elliptic.P256() {
+		return nil, errors.New("certificate request: the key must be ECDSA P-256")
+	}
+	ip := net.ParseIP(address)
+	if node == "" || ip == nil || req.Subject.CommonName != node {
+		return nil, fmt.Errorf("certificate request of %q for node %q at %q", req.Subject.CommonName, node, address)
+	}
+	der, err := signNode(ca, node, ip, req.PublicKey, now)
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
+}
+
+func signNode(ca Pair, node string, ip net.IP, key any, now time.Time) ([]byte, error) {
+	signer, err := tls.X509KeyPair(ca.Cert, ca.Key)
+	if err != nil {
+		return nil, fmt.Errorf("load certificate authority: %w", err)
+	}
+	caCert, err := x509.ParseCertificate(signer.Certificate[0])
+	if err != nil {
+		return nil, err
+	}
+	sn, err := serial()
+	if err != nil {
+		return nil, err
 	}
 	notAfter := now.Add(NodeLifetime)
 	if notAfter.After(caCert.NotAfter) {
@@ -104,11 +162,7 @@ func IssueNode(ca Pair, node, address string, now time.Time) (Pair, error) {
 		DNSNames:              []string{node, "localhost"},
 		IPAddresses:           []net.IP{ip, net.IPv4(127, 0, 0, 1)},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, signer.PrivateKey)
-	if err != nil {
-		return Pair{}, err
-	}
-	return encode(der, key)
+	return x509.CreateCertificate(rand.Reader, tmpl, caCert, key, signer.PrivateKey)
 }
 
 // Parse decodes the first PEM certificate.
@@ -143,4 +197,18 @@ func VerifyNode(ca []byte, pair Pair, node, address string, now time.Time) error
 		return fmt.Errorf("node certificate is for %q, not %q", cert.Subject.CommonName, node)
 	}
 	return nil
+}
+
+// RequestFor makes node's certificate request for a key NewRequest made, so an
+// interrupted node asks for the same key again.
+func RequestFor(node string, key []byte) ([]byte, error) {
+	block, _ := pem.Decode(bytes.TrimSpace(key))
+	if block == nil {
+		return nil, errors.New("no PEM private key")
+	}
+	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	return request(node, k)
 }

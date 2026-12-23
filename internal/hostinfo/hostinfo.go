@@ -58,6 +58,18 @@ func (r Reader) MachineID() (string, error) {
 	return id, nil
 }
 
+// SystemUUID is the DMI product UUID in lower case: a virtual machine's own
+// UUID, which a copy of its disk in another machine does not have. It is empty
+// on hardware that has none, or one shared by a whole product line.
+func (r Reader) SystemUUID() string {
+	id, err := r.firstLine("/sys/class/dmi/id/product_uuid")
+	id = strings.ToLower(id)
+	if err != nil || len(id) != 36 || strings.Trim(id, "0-") == "" || strings.Trim(id, "f-") == "" {
+		return ""
+	}
+	return id
+}
+
 // KernelVersion is the running kernel release.
 func (r Reader) KernelVersion() string {
 	v, _ := r.firstLine("/proc/sys/kernel/osrelease")
