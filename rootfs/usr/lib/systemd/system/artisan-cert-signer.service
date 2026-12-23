@@ -1,0 +1,30 @@
+[Unit]
+Description=Artisan OS signer of node certificates
+Documentation=file:///usr/share/doc/artisan-os/README.md
+# Only where the cluster's certificate authority is, and only after an operator
+# ran "artisan-bootstrap enable-signer" (ADR 0007).
+ConditionPathExists=/var/lib/artisan/cluster/pki/cluster-ca.key
+ConditionPathExists=/var/lib/artisan/cluster/signer.token
+ConditionPathExists=!/var/lib/artisan/quarantine.json
+Wants=network-online.target
+After=network-online.target artisan-bootstrap.service podraft-daemon.service
+
+[Service]
+ExecStart=/usr/bin/artisan-bootstrap sign-certificates
+Restart=on-failure
+RestartSec=15s
+# It reads the authority's key and asks etcd who the control plane is.
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

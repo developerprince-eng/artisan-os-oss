@@ -10,6 +10,8 @@ enable artisan-boot-theme.service
 # Role services stay disabled until enrollment assigns a role.
 disable artisan-os-agent.service
 disable artisan-operator-supervisor.service
+# Runs once an operator lets nodes get certificates by enrolling.
+disable artisan-cert-signer.service
 disable podraft-daemon.service
 disable etcd.service
 disable nginx.service

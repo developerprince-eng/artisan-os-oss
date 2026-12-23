@@ -27,6 +27,7 @@ func (f *fakeInfo) MachineID() (string, error) {
 	}
 	return f.mid, nil
 }
+func (f *fakeInfo) SystemUUID() string        { return "" }
 func (f *fakeInfo) OSVersion() string         { return "0.1.0" }
 func (f *fakeInfo) SELinuxEnforcing() bool    { return true }
 func (f *fakeInfo) CPUFlags() map[string]bool { return nil }
