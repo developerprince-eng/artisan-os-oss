@@ -53,9 +53,20 @@ RUN set -eux; \
 
 # Units, presets, sysusers, tmpfiles and vendor configuration come with the
 # artisan-os RPM above. Modes are explicit: a Windows checkout has none.
-COPY --chmod=0644 security/containers/policy.json /etc/containers/policy.json
+COPY --chmod=0644 security/containers/policy.json /usr/lib/artisan/containers-policy.json
 COPY --chmod=0644 security/containers/registries.d/artisan.yaml /etc/containers/registries.d/artisan.yaml
 COPY --chmod=0644 security/hardening/sysctl.d/90-artisan.conf /usr/lib/sysctl.d/90-artisan.conf
+
+# The public keys OS releases are accepted from (security/keys/README.md), and
+# the trust policy made from them; artisan-image-trust.service writes the
+# policy again at every boot. Without a key the image accepts no OS update.
+ARG RELEASE_KEYS_SHA256
+RUN --mount=type=bind,from=release-keys,target=/run/release-keys \
+    set -eux; \
+    test -n "${RELEASE_KEYS_SHA256}"; \
+    install -d -m0755 /usr/lib/artisan/release-keys; \
+    find /run/release-keys -maxdepth 1 -name '*.pub' -exec install -m0644 -t /usr/lib/artisan/release-keys {} +; \
+    artisan-bootstrap image-trust
 
 RUN set -eux; \
     printf 'ARTISAN_OS_VERSION=%s\nARTISAN_ROCKY_VERSION=%s\nARTISAN_BUILD_TIME=%s\n' \

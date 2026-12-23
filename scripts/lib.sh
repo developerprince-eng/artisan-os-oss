@@ -29,6 +29,10 @@ require_pinned() {
 
 require_tool() { command -v "$1" >/dev/null 2>&1 || die "$1 is required"; }
 
+# How releases are signed and verified; see sbom-scan-sign.sh.
+# shellcheck disable=SC2034
+COSIGN_ATTACH=(--new-bundle-format=false --use-signing-config=false --tlog-upload=false)
+
 # candidate_ref prints the digest-pinned reference of the built candidate.
 candidate_ref() {
   [[ -s "$OUT/image.digest" ]] || die "no candidate built yet (run make os-image)"

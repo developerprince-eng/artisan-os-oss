@@ -1,0 +1,19 @@
+[Unit]
+Description=Artisan OS image trust policy
+Documentation=file:///usr/share/doc/artisan-os/README.md
+# Before anything pulls an image: Hive's workloads, or the next OS release.
+Before=podraft-daemon.service podman.service artisan-host-broker.service artisan-bootstrap.service
+
+# Writes /etc/containers/policy.json from the booted image's rules and release
+# keys and from /etc/artisan/registries.json. Restart it after changing that file.
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/artisan-bootstrap image-trust
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

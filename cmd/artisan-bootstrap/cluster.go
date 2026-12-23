@@ -28,6 +28,8 @@ const (
 	addCommand    = "add-node"
 	// refreshCommand is run by artisan-control-plane.timer.
 	refreshCommand = "refresh-control-plane"
+	// trustCommand is run by artisan-image-trust.service.
+	trustCommand = "image-trust"
 )
 
 func usage() {
@@ -37,14 +39,15 @@ func usage() {
   artisan-bootstrap %s         prepare the file a new node joins this cluster with
   artisan-bootstrap %s
                                      follow changes of the control plane (artisan-control-plane.timer)
+  artisan-bootstrap %s      apply /etc/artisan/registries.json (artisan-image-trust.service)
 Add -h after a command for its options.
-`, createCommand, addCommand, refreshCommand)
+`, createCommand, addCommand, refreshCommand, trustCommand)
 	flag.PrintDefaults()
 }
 
 // operatorCommand runs a command by name; joining has none.
 func operatorCommand(args []string) error {
-	run, ok := map[string]func(context.Context, []string) error{createCommand: createCluster, addCommand: addNode, refreshCommand: refresh}[args[0]]
+	run, ok := map[string]func(context.Context, []string) error{createCommand: createCluster, addCommand: addNode, refreshCommand: refresh, trustCommand: imageTrust}[args[0]]
 	if !ok {
 		usage()
 		return fmt.Errorf("unknown command %q", args[0])

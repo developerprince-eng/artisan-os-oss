@@ -67,6 +67,7 @@ func run(reportOnly bool) error {
 		}
 	}
 	info := hostinfo.Reader{Root: "/"}
+	cfg.Health.Require(bootstrap.GateUnits(enrolled.Role)...)
 	a := &agent.Agent{
 		Node:          enrolled.Node,
 		Version:       version,

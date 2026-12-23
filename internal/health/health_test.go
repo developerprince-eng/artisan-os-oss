@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"artisan-os/internal/hostinfo"
@@ -43,5 +44,13 @@ func TestChecks(t *testing.T) {
 		if p, ok := got[k]; !ok || p != v {
 			t.Errorf("%s = %v (present %v), want %v", k, p, ok, v)
 		}
+	}
+}
+
+func TestRequireAddsMissingUnits(t *testing.T) {
+	c := Config{Units: []string{"podraft-daemon.service", "nginx.service"}}
+	c.Require("etcd.service", "nginx.service")
+	if got := strings.Join(c.Units, " "); got != "podraft-daemon.service nginx.service etcd.service" {
+		t.Fatalf("units = %s", got)
 	}
 }

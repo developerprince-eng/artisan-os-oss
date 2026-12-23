@@ -200,3 +200,17 @@ func TestPreflight(t *testing.T) {
 		t.Fatal("failed preflight must quarantine")
 	}
 }
+
+func TestGateUnits(t *testing.T) {
+	for role, want := range map[v1alpha1.NodeRole]string{
+		v1alpha1.RoleControlPlane: "etcd.service",
+		v1alpha1.RoleWorker:       "nginx.service",
+		v1alpha1.RoleCombined:     "etcd.service nginx.service",
+		v1alpha1.RoleOperator:     "nginx.service",
+		"unknown":                 "",
+	} {
+		if got := strings.Join(GateUnits(role), " "); got != want {
+			t.Errorf("%s: %q, want %q", role, got, want)
+		}
+	}
+}

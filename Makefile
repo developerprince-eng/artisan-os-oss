@@ -27,7 +27,7 @@ coverage:
 	$(GO) tool cover -func=build/coverage.out | tail -n1
 
 lint:
-	shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh
+	shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh tests/kvm/rollout/*.sh
 
 verify-base:          ## Verify provenance, architecture, bootc label and digest
 	bash scripts/verify-base.sh

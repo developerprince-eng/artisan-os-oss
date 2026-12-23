@@ -178,6 +178,33 @@ up, so do not put this off.
 3. Reinstall the machine and add it again with `add-node`. It may keep its name
    and address.
 
+## Let a node run images from another registry
+
+A node pulls workload images only from the registries its image lists. Allow more
+with their host, or host and path, on every node that runs workloads:
+
+```bash
+echo '{"registries": ["registry.example.com/apps"]}' | sudo tee /etc/artisan/registries.json
+sudo systemctl restart artisan-image-trust
+```
+
+A registry with its own CA also needs `/etc/containers/certs.d/<host>/ca.crt`. Do
+not edit `/etc/containers/policy.json`: it is written again at every boot.
+
+## Before customers' workloads run on it
+
+The image does not yet contain Hive's host-port firewall (Hive ADR 0022). Without
+it a published port can be reached around the gateway. Install it on each node,
+with the addresses of all nodes, from a Hive checkout:
+
+```bash
+sudo env HOSTPORT_FIREWALL_ONLY=1 HOSTPORT_PEERS=198.19.23.11,198.19.23.12,198.19.23.13 bash install.sh
+sudo firewall-cmd --permanent --add-service=http --add-service=https && sudo firewall-cmd --reload
+sudo systemctl restart artisan-hostports
+```
+
+It lives in `/etc` and is kept by OS updates.
+
 ## If it is quarantined
 
 `/var/lib/artisan/quarantine.json` holds the reason (failed preflight,

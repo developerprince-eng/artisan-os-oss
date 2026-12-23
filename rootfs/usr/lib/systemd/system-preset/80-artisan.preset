@@ -1,6 +1,7 @@
 # First-boot services and the broker socket are enabled in the image.
 enable artisan-bootstrap.service
 enable artisan-host-broker.socket
+enable artisan-image-trust.service
 enable artisan-postboot-health.service
 enable artisan-control-plane.timer
 enable artisan-boot-theme.service
