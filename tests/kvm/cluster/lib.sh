@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Disposable guests on a private network for the cluster tests beside this file.
 # Set before sourcing: IMAGE, LAB, CLUSTER_NET, SSH_BASE, API_BASE and, indexed
-# from 1, NAMES, ips and VCPUS. Guest N answers SSH on port SSH_BASE+N and its
+# from 1, NAMES, ips and VCPUS; BASES when guests differ in their image. Guest N answers SSH on port SSH_BASE+N and its
 # Hive API on API_BASE+N of the host's loopback.
 # shellcheck disable=SC2154
 RESULTS="${RESULTS:-$LAB/results.txt}"
@@ -58,18 +58,19 @@ on() { # on N COMMAND: run a command in guest N, stdin passed through
 }
 q() { on "$@" </dev/null 2>&1; }
 
-make_disk() {
-  note "installing $IMAGE to a disk"
-  truncate -s 20G "$LAB/base.raw"
+make_disk() { # make_disk [IMAGE NAME]: install an image to the disk $LAB/NAME.raw
+  local image="${1:-$IMAGE}" name="${2:-base}"
+  note "installing $image to a disk"
+  truncate -s 20G "$LAB/$name.raw"
   podman run --rm --privileged --pid=host --security-opt label=disable -v /dev:/dev \
-    -v /var/lib/containers:/var/lib/containers -v "$LAB:/out" "$IMAGE" \
-    bootc install to-disk --generic-image --via-loopback --skip-fetch-check --filesystem ext4 --wipe /out/base.raw \
+    -v /var/lib/containers:/var/lib/containers -v "$LAB:/out" "$image" \
+    bootc install to-disk --generic-image --via-loopback --skip-fetch-check --filesystem ext4 --wipe "/out/$name.raw" \
     >"$LAB/install.log" 2>&1 || { tail -n 20 "$LAB/install.log" >&2; die "bootc install failed"; }
 }
 
-make_guest() { # make_guest N: its disk, firmware variables and seed
+make_guest() { # make_guest N: its disk (of ${BASES[N]}, or base), firmware variables and seed
   local n="$1" name="${NAMES[$1]}"
-  qemu-img create -q -f qcow2 -F raw -b "$LAB/base.raw" "$LAB/$n.qcow2" 30G
+  qemu-img create -q -f qcow2 -F raw -b "$LAB/${BASES[$1]:-base}.raw" "$LAB/$n.qcow2" 30G
   cp "$OVMF/OVMF_VARS.fd" "$LAB/$n.vars"
   mkdir "$LAB/seed$n"
   # local-hostname: without it Rocky's cloud-init names the guest "localhost".

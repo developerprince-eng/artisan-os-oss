@@ -1,0 +1,12 @@
+[Unit]
+Description=Artisan OS refresh of the nodes that reach published ports
+
+# A new node's gateway reaches the apps of the others within about a minute.
+[Timer]
+OnBootSec=30s
+OnCalendar=minutely
+AccuracySec=5s
+RandomizedDelaySec=10s
+
+[Install]
+WantedBy=timers.target

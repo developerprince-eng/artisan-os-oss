@@ -125,12 +125,12 @@ are unsigned, and installed machines look for updates at
 | `/etc/artisan` | node | Overrides of the vendor JSON; `bootstrap.json`, `node.env`, one-time `enrollment.token` or `join.json` (deleted after use). `cluster.env` and `pki/`: this node's certificates, and how it reaches Hive and etcd. |
 | `/etc/podraft` | node | `podraft-daemon.env` (etcd endpoints, TLS, flags) and `secrets.key`, over the defaults in `/usr/lib/podraft`. |
 | `/etc/etcd` | node | `etcd.env` (membership and TLS, over the single-member loopback defaults in `/usr/lib/etcd`) and `pki/`. |
-| `/var/lib/artisan` | node | `enrollment.json`, `identity/node.key` (0600), `credentials/hive.token` (0640, agent group), `maintenance/journal.json`, `quarantine.json`; `control-plane.json`, the Hive and etcd members the node knows, refreshed every five minutes; `cluster/member.json` on a control-plane node that joined, its progress; on the node that created the cluster, `cluster/` with its certificate authorities. Never reverted by a rollback. |
+| `/var/lib/artisan` | node | `enrollment.json`, `identity/node.key` (0600), `credentials/hive.token` (0640, agent group), `maintenance/journal.json`, `quarantine.json`; `control-plane.json`, the Hive and etcd members the node knows, refreshed every five minutes; `hostport-peers.json`, the nodes that may reach published ports; `cluster/member.json` on a control-plane node that joined, its progress; on the node that created the cluster, `cluster/` with its certificate authorities. Never reverted by a rollback. |
 | `/run/artisan` | runtime | Broker socket. |
 
 ## Operating it
 
-* [Create a cluster, enroll a node](docs/runbooks/enrollment.md)
+* [Create a cluster, enroll or remove a node](docs/runbooks/enrollment.md)
 * [Roll out an OS release](docs/runbooks/rollout.md)
 * [A rollout halted, or a node is in Recovery](docs/runbooks/recovery.md)
 * [Compatibility matrix](manifests/compatibility.json)
@@ -142,6 +142,7 @@ are unsigned, and installed machines look for updates at
 * [0003 Node enrollment and identity](docs/adr/0003-node-enrollment-and-identity.md)
 * [0004 Cluster creation](docs/adr/0004-cluster-creation.md)
 * [0005 Release trust: versions, keys and registries](docs/adr/0005-release-trust.md)
+* [0006 Host-port firewall](docs/adr/0006-host-port-firewall.md)
 
 ## What has been verified
 
@@ -253,6 +254,23 @@ cluster, with this agent, broker and Hive put in place of the image's own:
   staged the release again. Aborted and restarted once more, it stayed on 0.5.0;
 * a release Hive did activate booted, failed its gateway check and was rolled back.
 
+[tests/kvm/cluster/hostports.sh](tests/kvm/cluster/hostports.sh), four nodes and a
+machine outside the cluster, on 2026-12-23 (132 checks):
+
+* on an image without the host-port firewall, that machine opens the apps' published
+  ports. After Hive updates the nodes to one with it, every port on every node refuses
+  it, and every gateway serves every app;
+* that holds with a node added, after a second update, after a restart while no etcd
+  answers, and with a node removed;
+* containers reach no published port on any node, nor on a machine the node does not
+  know, and still reach other ports;
+* rules installed by hand, with a wrong list of nodes, are replaced; so are a deleted
+  table and a damaged list. Hive does not run without the firewall;
+* a node that is only off stays in the list, and one deleted from Hive leaves it.
+
+On the same image, the 48 and 68 checks of the two cluster tests above passed again on
+2026-12-22.
+
 ## What is not verified yet
 
 * **The vulnerability gate fails**, so no release can be promoted. It went from 3541
@@ -268,8 +286,6 @@ cluster, with this agent, broker and Hive put in place of the image's own:
 
   Somebody has to decide which of these risks to accept and for how long
   ([how](security/README.md#vulnerability-gate)).
-* The image does not include Hive's host-port firewall, so a published port can be
-  reached around the gateway. The rollout lab installs the rules on each node.
 * **A refused release can still boot on a node that runs an older Artisan OS.** Nodes now hold a
   staged image, and only the restart Hive asks for boots it. A node from before that boots it at
   its next restart, also when the rollout was halted or aborted. That includes the rollout that

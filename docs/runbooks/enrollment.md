@@ -174,7 +174,8 @@ up, so do not put this off.
 1. On a running control-plane node, look up the lost member's ID with the
    command above and remove it: the same command with `member remove <ID>`
    instead of `member list`.
-2. Decommission the node in Hub → *OS Lifecycle* → *Nodes*.
+2. Decommission the node in Hub → *OS Lifecycle* → *Nodes*. If its address will not be
+   used again, also delete it from Hive's nodes ([step 4](#remove-a-node)).
 3. Reinstall the machine and add it again with `add-node`. It may keep its name
    and address.
 
@@ -193,17 +194,40 @@ not edit `/etc/containers/policy.json`: it is written again at every boot.
 
 ## Before customers' workloads run on it
 
-The image does not yet contain Hive's host-port firewall (Hive ADR 0022). Without
-it a published port can be reached around the gateway. Install it on each node,
-with the addresses of all nodes, from a Hive checkout:
+Open the gateway in firewalld on every node that has one:
 
 ```bash
-sudo env HOSTPORT_FIREWALL_ONLY=1 HOSTPORT_PEERS=198.19.23.11,198.19.23.12,198.19.23.13 bash install.sh
 sudo firewall-cmd --permanent --add-service=http --add-service=https && sudo firewall-cmd --reload
-sudo systemctl restart artisan-hostports
 ```
 
-It lives in `/etc` and is kept by OS updates.
+Ports that containers publish, 30000 to 30999, need nothing: the image lets only the cluster's nodes
+reach them ([ADR 0006](../adr/0006-host-port-firewall.md)). A node follows Hive's list of nodes by itself,
+within about a minute. To see whom it lets in, and why a refresh failed:
+
+```bash
+sudo nft list table inet artisan_hostports
+journalctl -u artisan-hostport-peers
+```
+
+If a gateway times out only for apps on one other node, that node may not know this one. Look at both there.
+
+**A node that got the rules by hand**, from Hive's `install.sh`, before its image had them: the image's rules
+and list replace them about a minute after a restart. Remove what is left:
+
+```bash
+sudo rm /etc/systemd/system/artisan-hostports.service /etc/podraft/hostports.nft
+sudo systemctl daemon-reload
+sudo systemctl reenable artisan-hostports
+```
+
+## Remove a node
+
+1. Drain it, and wait until its workloads run elsewhere: Hub, or `podraftctl node drain <node>`.
+2. Decommission it in Hub → *OS Lifecycle* → *Nodes*. This revokes its identity.
+3. Turn the machine off. A control-plane node must also
+   [leave etcd](#replace-a-lost-control-plane-node).
+4. Delete it from Hive's nodes: `podraftctl node delete <node>`, or `DELETE /api/v1/nodes/<node>`. Only
+   then do the others stop letting its address reach published ports. If it still runs, it registers again.
 
 ## If it is quarantined
 

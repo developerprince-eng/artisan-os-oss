@@ -4,6 +4,8 @@ enable artisan-host-broker.socket
 enable artisan-image-trust.service
 enable artisan-postboot-health.service
 enable artisan-control-plane.timer
+enable artisan-hostports.service
+enable artisan-hostport-peers.timer
 enable artisan-boot-theme.service
 # Role services stay disabled until enrollment assigns a role.
 disable artisan-os-agent.service

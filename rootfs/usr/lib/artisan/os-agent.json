@@ -6,7 +6,7 @@
   "reboot_timeout": "15m",
   "health": {
     "selinux": true,
-    "units": ["podraft-daemon.service", "NetworkManager.service"],
+    "units": ["podraft-daemon.service", "NetworkManager.service", "artisan-hostports.service"],
     "paths": []
   }
 }
