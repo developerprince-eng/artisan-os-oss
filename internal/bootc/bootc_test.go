@@ -12,18 +12,25 @@ type recRunner struct {
 	out  []byte
 	err  error
 	args [][]string
+	// status answers "bootc status" when set.
+	status string
 }
 
 func (r *recRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	r.args = append(r.args, append([]string{name}, args...))
+	if r.status != "" && args[0] == "status" {
+		return []byte(r.status), nil
+	}
 	return r.out, r.err
 }
 
 const statusJSON = `{"apiVersion":"org.containers.bootc/v1","kind":"BootcHost",
 "spec":{"image":{"image":"registry.example/artisan/os","transport":"registry"}},
-"status":{"staged":{"image":{"image":{"image":"registry.example/artisan/os@sha256:bbbb","transport":"registry"},"version":"10.1.1","imageDigest":"sha256:bbbb"}},
+"status":{"staged":{"image":{"image":{"image":"registry.example/artisan/os@sha256:bbbb","transport":"registry"},"version":"10.1.1","imageDigest":"sha256:bbbb"},"downloadOnly":false},
 "booted":{"image":{"image":{"image":"registry.example/artisan/os","transport":"registry"},"version":"10.1.0","imageDigest":"sha256:aaaa"}},
 "rollback":null,"type":"bootcHost"}}`
+
+var heldJSON = strings.Replace(statusJSON, `"downloadOnly":false`, `"downloadOnly":true`, 1)
 
 func TestInspectParsesSlots(t *testing.T) {
 	r := &recRunner{out: []byte(statusJSON)}
@@ -31,8 +38,11 @@ func TestInspectParsesSlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Booted.Digest != "sha256:aaaa" || st.Booted.Version != "10.1.0" || st.Staged == nil || st.Staged.Digest != "sha256:bbbb" || st.Rollback != nil {
+	if st.Booted.Digest != "sha256:aaaa" || st.Booted.Version != "10.1.0" || st.Staged == nil || st.Staged.Digest != "sha256:bbbb" || st.StagedHeld || st.Rollback != nil {
 		t.Fatalf("status = %+v", st)
+	}
+	if st, err := ParseStatus([]byte(heldJSON)); err != nil || !st.StagedHeld {
+		t.Fatalf("held status = %+v, %v", st, err)
 	}
 	if got := strings.Join(r.args[0], " "); got != DefaultBinary+" status --format=json" {
 		t.Fatalf("args = %s", got)
@@ -56,7 +66,7 @@ func TestParseStatusErrors(t *testing.T) {
 }
 
 func TestStageRollbackReboot(t *testing.T) {
-	r := &recRunner{}
+	r := &recRunner{status: heldJSON}
 	c := &Client{Runner: r, Binary: "/bin/bootc"}
 	ref := "registry.example/artisan/os@sha256:" + strings.Repeat("c", 64)
 	if err := c.Stage(context.Background(), ref); err != nil {
@@ -65,6 +75,9 @@ func TestStageRollbackReboot(t *testing.T) {
 	if err := c.Stage(context.Background(), "registry.example/artisan/os:latest"); err == nil {
 		t.Fatal("tag refs must be refused")
 	}
+	if err := c.Release(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	if err := c.Rollback(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +85,9 @@ func TestStageRollbackReboot(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"/bin/bootc switch --transport registry --enforce-container-sigpolicy --retain " + ref,
+		"/bin/bootc switch --download-only --transport registry --enforce-container-sigpolicy --retain " + ref,
+		"/bin/bootc status --format=json",
+		"/bin/bootc switch --from-downloaded",
 		"/bin/bootc rollback",
 		"/usr/bin/systemctl reboot --message=artisan-os: maintenance reboot requested by Hive",
 	}
@@ -128,5 +143,27 @@ func TestImageVersion(t *testing.T) {
 	}
 	if _, err := (&Client{Runner: &recRunner{err: errors.New("boom")}}).ImageVersion(context.Background(), ref); err == nil {
 		t.Fatal("want run error")
+	}
+}
+
+// bootc 1.17.1 answers "Image specification is unchanged." to --download-only
+// for an image that is already staged, and leaves it to boot at any restart.
+func TestStageHoldsAnImageThatWasStagedWithoutAHold(t *testing.T) {
+	ref := "registry.example/artisan/os@sha256:" + strings.Repeat("c", 64)
+	r := &recRunner{status: statusJSON}
+	if err := (&Client{Runner: r}).Stage(context.Background(), ref); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.args[len(r.args)-1], " "); got != DefaultOSTree+" admin lock-finalization" {
+		t.Fatalf("last call = %s", got)
+	}
+
+	r = &recRunner{err: errors.New("no signature")}
+	if err := (&Client{Runner: r}).Stage(context.Background(), ref); err == nil || len(r.args) != 1 {
+		t.Fatalf("err = %v, calls = %v", err, r.args)
+	}
+	// Not knowing whether it is held is a failure too.
+	if err := (&Client{Runner: &recRunner{status: "{"}}).Stage(context.Background(), ref); err == nil {
+		t.Fatal("staged without knowing whether it is held")
 	}
 }

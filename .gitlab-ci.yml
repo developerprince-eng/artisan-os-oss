@@ -30,7 +30,7 @@
 # The release path with signatures, SBOM, vulnerability gate and rollouts to a
 # test cluster (blueprint §4.2, §8) is at the end. It appears on tags once
 # SIGNED_RELEASES is "true", because it needs more than this: runners tagged
-# podman and kvm, RELEASE_REPOSITORY reachable, COSIGN_KEY and a test Hive.
+# podman (with Go) and kvm, RELEASE_REPOSITORY reachable, COSIGN_KEY and a test Hive.
 stages: [test, images, publish, release-image, evidence, disk, vm-test, release]
 
 variables:
@@ -126,7 +126,8 @@ evidence:
   tags: [podman]
   needs: [release-image]
   script: [make sbom scan sign]
-  artifacts: { paths: [build/sbom.spdx.json, build/sbom.digest, build/vulnerabilities.json] }
+  # Kept when the gate fails too: that is when somebody reads them.
+  artifacts: { when: always, paths: [build/sbom.spdx.json, build/sbom.digest, build/vulnerabilities.json, build/vulnerability-gate.txt, build/accepted-risk-proposal.json] }
 
 disk-images:
   extends: .signed

@@ -1,5 +1,5 @@
 // Command artisan-host-broker serves the narrow privileged RPCs (inspect,
-// stage, rollback, reboot) on a systemd-activated Unix socket.
+// stage, activate, rollback, reboot) on a systemd-activated Unix socket.
 package main
 
 import (

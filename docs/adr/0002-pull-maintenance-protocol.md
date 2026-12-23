@@ -20,6 +20,14 @@ be able to drive nodes.
 * **Typed, allowlisted actions only:** `Stage`, `Activate`, `Rollback`.
   Targets are `registry/repo@sha256:…`; the broker also enforces a
   repository allowlist and the image signature policy.
+* **Only `Activate` boots a staged image.** Staging uses `bootc switch
+  --download-only`, which keeps ostree from finalizing the deployment at
+  shutdown; the broker releases it (`--from-downloaded`) as part of `Activate`,
+  just before the restart. A rollout can end after `Stage` in many ways: another
+  version than registered, a timeout, an abort, a Hive that is gone. None of
+  them has to reach the node to be safe. An action that discards the image was
+  the alternative: it needs a new protocol version and a node that still
+  answers, and leaves a gap before it arrives.
 * **Persist before acting.** The controller persists a node's operation ID in
   the rollout (compare-and-swap, fenced on the leader's election key) before
   publishing the request, and republishes from durable state every pass. The

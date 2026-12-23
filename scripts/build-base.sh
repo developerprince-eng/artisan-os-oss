@@ -10,7 +10,9 @@ require_tool podman
 
 tag="$BASE_REPOSITORY:$ROCKY_VERSION-${SOURCE_REVISION:0:12}"
 log "Composing $tag from $ROCKY_IMAGE"
-podman build \
+# --no-cache: the build steps do not change when Rocky publishes updates, so a
+# cached layer would keep shipping the packages of the day it was made.
+podman build --no-cache \
   --platform "linux/${ARCH/x86_64/amd64}" \
   --cap-add=all --security-opt=label=disable --device /dev/fuse \
   --build-arg ROCKY_IMAGE="$ROCKY_IMAGE" \

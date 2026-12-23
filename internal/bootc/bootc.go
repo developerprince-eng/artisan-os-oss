@@ -32,6 +32,9 @@ const VersionLabel = "org.opencontainers.image.version"
 // authFiles are where bootc looks for registry credentials, in its order.
 var authFiles = []string{"/run/ostree/auth.json", "/etc/ostree/auth.json", "/usr/lib/ostree/auth.json"}
 
+// DefaultOSTree holds a deployment bootc has staged without a hold.
+const DefaultOSTree = "/usr/bin/ostree"
+
 // Runner executes a command and returns its standard output.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
@@ -61,6 +64,9 @@ type Status struct {
 	Booted   v1alpha1.Deployment  `json:"booted"`
 	Staged   *v1alpha1.Deployment `json:"staged,omitempty"`
 	Rollback *v1alpha1.Deployment `json:"rollback,omitempty"`
+	// StagedHeld means a restart does not boot the staged deployment; it is
+	// dropped instead, until Release.
+	StagedHeld bool `json:"staged_held,omitempty"`
 }
 
 // Client drives bootc.
@@ -68,6 +74,7 @@ type Client struct {
 	Runner Runner
 	Binary string
 	Skopeo string
+	OSTree string
 }
 
 // New returns a client for the real bootc binary.
@@ -101,6 +108,7 @@ type bootEntry struct {
 		Version     string `json:"version"`
 		ImageDigest string `json:"imageDigest"`
 	} `json:"image"`
+	DownloadOnly bool `json:"downloadOnly"`
 }
 
 func (b *bootEntry) deployment() *v1alpha1.Deployment {
@@ -135,17 +143,49 @@ func ParseStatus(data []byte) (Status, error) {
 	if booted == nil {
 		return Status{}, ErrNotBootc
 	}
-	return Status{Booted: *booted, Staged: h.Status.Staged.deployment(), Rollback: h.Status.Rollback.deployment()}, nil
+	st := Status{Booted: *booted, Staged: h.Status.Staged.deployment(), Rollback: h.Status.Rollback.deployment()}
+	st.StagedHeld = st.Staged != nil && h.Status.Staged.DownloadOnly
+	return st, nil
 }
 
-// Stage pulls ref and stages it for the next boot without rebooting. The
+// Stage pulls ref and stages it, held: no restart boots it before Release, so
+// a release that is refused or abandoned after staging never runs. The
 // container signature policy (/etc/containers/policy.json) is enforced, so
 // an unsigned or untrusted image is rejected before it is staged.
 func (c *Client) Stage(ctx context.Context, ref string) error {
 	if !v1alpha1.ValidImageRef(ref) {
 		return fmt.Errorf("refusing to stage %q: not a digest-pinned image reference", ref)
 	}
-	_, err := c.run(ctx, "switch", "--transport", "registry", "--enforce-container-sigpolicy", "--retain", ref)
+	if _, err := c.run(ctx, "switch", "--download-only", "--transport", "registry", "--enforce-container-sigpolicy", "--retain", ref); err != nil {
+		return err
+	}
+	// bootc 1.17 leaves an image that was already staged as it was, and
+	// succeeds: without --download-only then, it is not held now.
+	st, err := c.Inspect(ctx)
+	if err != nil {
+		return fmt.Errorf("check that the staged image is held: %w", err)
+	}
+	if st.Staged == nil || st.StagedHeld {
+		return nil
+	}
+	return c.Hold(ctx)
+}
+
+// Hold keeps restarts from booting the staged deployment. bootc can only hold
+// what it is about to stage.
+func (c *Client) Hold(ctx context.Context) error {
+	bin := c.OSTree
+	if bin == "" {
+		bin = DefaultOSTree
+	}
+	_, err := c.Runner.Run(ctx, bin, "admin", "lock-finalization")
+	return err
+}
+
+// Release lets the next restart boot the staged deployment. It does not
+// reboot, and does nothing when the deployment is not held.
+func (c *Client) Release(ctx context.Context) error {
+	_, err := c.run(ctx, "switch", "--from-downloaded")
 	return err
 }
 
