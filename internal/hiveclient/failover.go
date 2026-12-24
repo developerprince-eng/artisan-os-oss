@@ -9,7 +9,7 @@ import (
 	"artisan-os/api/v1alpha1"
 )
 
-// Failover is the OS agent's view of a Hive with several control-plane nodes:
+// Failover is an enrolled node's view of a Hive with several control-plane nodes:
 // it stays with the one that answered last and tries the others when that one
 // stops answering. It is not safe for concurrent use.
 type Failover struct {
@@ -34,6 +34,16 @@ func (f *Failover) GetMaintenance(ctx context.Context, node string) (req *v1alph
 // PutStatus publishes the node's OS status.
 func (f *Failover) PutStatus(ctx context.Context, st v1alpha1.NodeOSStatus) error {
 	return f.each(ctx, func(c *Client) error { return c.PutStatus(ctx, st) })
+}
+
+// Enroll exchanges a one-time token for the node's credentials. Options must
+// hold no TokenFile: a node without an identity has none to send.
+func (f *Failover) Enroll(ctx context.Context, req v1alpha1.EnrollmentRequest) (resp v1alpha1.EnrollmentResponse, err error) {
+	err = f.each(ctx, func(c *Client) (err error) {
+		resp, err = c.Enroll(ctx, req)
+		return err
+	})
+	return resp, err
 }
 
 // each runs call against one Hive after another until one answers. Being

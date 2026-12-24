@@ -26,6 +26,7 @@ import (
 const (
 	createCommand = "create-cluster"
 	addCommand    = "add-node"
+	againCommand  = "enroll-again"
 	// refreshCommand is run by artisan-control-plane.timer.
 	refreshCommand = "refresh-control-plane"
 	// trustCommand is run by artisan-image-trust.service.
@@ -42,13 +43,14 @@ func usage() {
   artisan-bootstrap                  join a cluster, or verify this node's identity (artisan-bootstrap.service)
   artisan-bootstrap %s   start a new cluster on this node
   artisan-bootstrap %s         prepare the file a new node joins this cluster with
+  artisan-bootstrap %s     give this running node a new identity with a new enrollment token
   artisan-bootstrap %s    let nodes get their certificate by enrolling (starts artisan-cert-signer.service)
   artisan-bootstrap %s
                                      follow changes of the control plane (artisan-control-plane.timer)
   artisan-bootstrap %s      apply /etc/artisan/registries.json (artisan-image-trust.service)
   artisan-bootstrap %s   let the cluster's nodes reach published ports (artisan-hostport-peers.timer)
 Add -h after a command for its options.
-`, createCommand, addCommand, enableSignerCommand, refreshCommand, trustCommand, peersCommand)
+`, createCommand, addCommand, againCommand, enableSignerCommand, refreshCommand, trustCommand, peersCommand)
 	flag.PrintDefaults()
 }
 
@@ -56,7 +58,7 @@ Add -h after a command for its options.
 func operatorCommand(args []string) error {
 	run, ok := map[string]func(context.Context, []string) error{
 		createCommand: createCluster, addCommand: addNode, refreshCommand: refresh, trustCommand: imageTrust, peersCommand: hostPortPeers,
-		signCommand: signCertificates, enableSignerCommand: enableSigner,
+		signCommand: signCertificates, enableSignerCommand: enableSigner, againCommand: enrollAgain,
 	}[args[0]]
 	if !ok {
 		usage()

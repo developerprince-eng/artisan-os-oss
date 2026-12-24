@@ -55,7 +55,7 @@ func run(reportOnly bool) error {
 	urls := func() []string { return []string{cfg.HiveURL} }
 	if cfg.HiveURL == "" {
 		cfg.CAFile, cfg.AllowInsecure = enrolled.CAFile, enrolled.AllowInsecure
-		urls = func() []string { return hiveURLs(bootstrap.DefaultStateDir, enrolled.HiveURL) }
+		urls = func() []string { return cluster.HiveURLs(bootstrap.DefaultStateDir, enrolled.HiveURL) }
 	}
 	// Fail at the start, not in every pass, when the settings cannot work.
 	options := hiveclient.Options{TokenFile: cfg.TokenFile, CAFile: cfg.CAFile, AllowInsecure: cfg.AllowInsecure}
@@ -90,13 +90,4 @@ func run(reportOnly bool) error {
 	log.Printf("artisan-os-agent %s: reconciling node %s every %s", version, enrolled.Node, cfg.Interval.Duration)
 	a.Run(ctx, cfg.Interval.Duration)
 	return nil
-}
-
-// hiveURLs are the cluster's Hives: those artisan-control-plane.timer found, or
-// the one the node enrolled with until then.
-func hiveURLs(stateDir, enrolled string) []string {
-	if c, err := cluster.LoadControlPlane(stateDir); err == nil && len(c.HiveURLs) > 0 {
-		return c.HiveURLs
-	}
-	return []string{enrolled}
 }

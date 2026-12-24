@@ -241,7 +241,7 @@ func (b *Bootstrapper) Run(ctx context.Context) (Enrollment, error) {
 			return Enrollment{}, b.quarantine(err.Error())
 		}
 	case errors.Is(err, os.ErrNotExist):
-		if e, err = b.enroll(ctx); err != nil {
+		if e, err = b.enroll(ctx, nil); err != nil {
 			return Enrollment{}, err
 		}
 	default:
@@ -303,7 +303,51 @@ func (b *Bootstrapper) verify(e Enrollment) error {
 	return nil
 }
 
-func (b *Bootstrapper) enroll(ctx context.Context) (Enrollment, error) {
+// EnrollAgain trades a new token for a new identity on a node that is enrolled
+// and running, when Hive no longer accepts the one it has: after a restore of
+// etcd, or after it was decommissioned. The node keeps its name, role, key and
+// everything that runs. refused returns nil when Hive refuses the present
+// identity. Nothing on the node changes unless Hive accepts the token.
+func (b *Bootstrapper) EnrollAgain(ctx context.Context, refused func(ctx context.Context, e Enrollment) error) (Enrollment, error) {
+	if q, ok := b.Quarantined(); ok {
+		return Enrollment{}, fmt.Errorf("%w since %s: %s", ErrQuarantined, q.At.Format(time.RFC3339), q.Reason)
+	}
+	old, err := LoadEnrollment(b.StateDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return Enrollment{}, errors.New("this node was never enrolled; artisan-bootstrap.service does that")
+	}
+	if err != nil {
+		return Enrollment{}, err
+	}
+	if problems := b.Preflight(); len(problems) > 0 {
+		return Enrollment{}, fmt.Errorf("preflight failed: %s", strings.Join(problems, "; "))
+	}
+	if err := b.verify(old); err != nil {
+		return Enrollment{}, err
+	}
+	if _, err := os.Stat(b.TokenFile); err != nil {
+		return Enrollment{}, fmt.Errorf("a new enrollment token is needed: %w", err)
+	}
+	if err := refused(ctx, old); err != nil {
+		return Enrollment{}, err
+	}
+	b.Node, b.HiveURL, b.CAFile, b.AllowInsecure = old.Node, old.HiveURL, old.CAFile, old.AllowInsecure
+	b.Token, b.Interactive = "", true
+	e, err := b.enroll(ctx, &old)
+	if err != nil {
+		return Enrollment{}, fmt.Errorf("%w\nbefore the next attempt, decommission %s in Hive and issue a new token for it as %s", err, old.Node, old.Role)
+	}
+	if b.ShareToken != nil {
+		if err := b.ShareToken(b.path(tokenFile)); err != nil {
+			return e, fmt.Errorf("share node token with the OS agent: %w", err)
+		}
+	}
+	return e, nil
+}
+
+// enroll trades the token for an identity. old is the enrollment it replaces,
+// or nil on a new node.
+func (b *Bootstrapper) enroll(ctx context.Context, old *Enrollment) (Enrollment, error) {
 	token := b.Token
 	if token == "" {
 		raw, err := os.ReadFile(b.TokenFile)
@@ -338,10 +382,16 @@ func (b *Bootstrapper) enroll(ctx context.Context) (Enrollment, error) {
 		if isAuthError(err) {
 			return Enrollment{}, b.quarantine("enrollment refused: " + err.Error())
 		}
+		if old != nil {
+			return Enrollment{}, fmt.Errorf("enroll with hive: %w", err)
+		}
 		return Enrollment{}, fmt.Errorf("enroll with hive (will retry): %w", err)
 	}
 	if resp.Node != node || !resp.Role.Valid() || resp.Token == "" {
 		return Enrollment{}, b.quarantine(fmt.Sprintf("hive returned an unusable enrollment (node %q, role %q)", resp.Node, resp.Role))
+	}
+	if old != nil && resp.Role != old.Role {
+		return Enrollment{}, fmt.Errorf("the token was for a %s, but this node is a %s", resp.Role, old.Role)
 	}
 
 	// Credentials first, the enrollment record last: a crash in between
@@ -359,6 +409,9 @@ func (b *Bootstrapper) enroll(ctx context.Context) (Enrollment, error) {
 		APIVersion: v1alpha1.APIVersion, Node: node, Role: resp.Role, ServiceAccount: resp.ServiceAccount,
 		MachineID: mid, PublicKey: pub, HiveURL: b.HiveURL, CAFile: b.CAFile, AllowInsecure: b.AllowInsecure, EnrolledAt: resp.EnrolledAt,
 		SystemUUID: req.SystemUUID, CertificateAddress: resp.Address,
+	}
+	if old != nil {
+		e.CertificateAddress = old.CertificateAddress // it keeps its certificate
 	}
 	// Readable by the unprivileged agent: it holds no secret.
 	if err := fsutil.WriteJSONAtomic(b.path(enrollmentFile), e, 0o644); err != nil {
