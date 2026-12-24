@@ -173,6 +173,8 @@ for up to a minute; send it again. When the node is back it rejoins by itself.
 For any but the first node. While one of three is lost, the other two must stay
 up, so do not put this off.
 
+If the machine still runs and only its OS agent is refused, [enroll it again](#enroll-a-running-node-again) instead.
+
 1. On a running control-plane node, look up the lost member's ID with the
    command above and remove it: the same command with `member remove <ID>`
    instead of `member list`.
@@ -244,6 +246,33 @@ sudo rm /etc/systemd/system/artisan-hostports.service /etc/podraft/hostports.nft
 sudo systemctl daemon-reload
 sudo systemctl reenable artisan-hostports
 ```
+
+## Enroll a running node again
+
+After [a restore of etcd](https://github.com/developerprince-eng/artisan-hive-container-cluster-solution/blob/main/docs/backup-restore.md),
+or when a node was decommissioned by mistake, Hive refuses the node's OS agent: `journalctl -u artisan-os-agent` says
+`hive rejected the node credentials`, and its OS health is `Unknown`. Everything else on the node goes on. Give it a new
+identity in place, also on the first node. One node at a time:
+
+1. Decommission it in Hub → *OS Lifecycle* → *Nodes*, or `DELETE /api/v1/os/nodes/<node>`. A restored Hive
+   still knows the node and refuses to enroll it otherwise.
+2. Issue a token bound to the node's name, with the role it has (`role` in `/var/lib/artisan/enrollment.json`).
+3. On the node:
+
+   ```bash
+   sudo install -m 0600 /dev/stdin /etc/artisan/enrollment.token   # paste the token, then Ctrl-D
+   sudo artisan-bootstrap enroll-again
+   ```
+
+The node keeps its name, role, key, certificates and etcd membership. Only the OS agent restarts; containers, the gateway,
+Hive and etcd do not. Its OS health is back within a minute.
+
+**It refuses** while Hive still accepts the node, when no Hive answers, for a token of another role, and on a
+copied disk. The identity files are then as they were. When Hive refused the token, or the answer got
+lost, start again at step 1: a token works once.
+
+A new token alone does nothing: `artisan-bootstrap.service` only checks an enrolled node, and logs an error
+that the token was not used.
 
 ## Remove a node
 

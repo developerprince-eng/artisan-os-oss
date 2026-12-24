@@ -31,6 +31,15 @@ func LoadControlPlane(stateDir string) (ControlPlane, error) {
 	return c, err
 }
 
+// HiveURLs are the cluster's Hives: those artisan-control-plane.timer found, or
+// the one the node enrolled with until then.
+func HiveURLs(stateDir, enrolled string) []string {
+	if c, err := LoadControlPlane(stateDir); err == nil && len(c.HiveURLs) > 0 {
+		return c.HiveURLs
+	}
+	return []string{enrolled}
+}
+
 // Refresher keeps an enrolled node's addresses of the control plane current
 // while control-plane nodes come and go.
 type Refresher struct {

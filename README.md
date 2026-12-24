@@ -272,6 +272,14 @@ machine outside the cluster, on 2026-12-23 (132 checks):
 On the same image, the 48 and 68 checks of the two cluster tests above passed again on
 2026-12-22.
 
+`artisan-bootstrap enroll-again`, on 2026-12-24, with this change's two binaries laid over an image:
+
+* [tests/kvm/cluster/run.sh](tests/kvm/cluster/run.sh) without its container part (56 checks): the first
+  node and a worker enroll again while they run, Hive does not restart, and both identities survive a reboot;
+* in Hive's three-node lab, after a restore of etcd: each node, the first one included, had its OS health back in
+  5 to 6 seconds. None of 24,810 requests failed and every container stayed. A missing token, a token
+  for another role, a node that was not decommissioned and one that Hive still accepts changed nothing.
+
 ## What is not verified yet
 
 * **The vulnerability gate fails**, so no release can be promoted. It went from 3541

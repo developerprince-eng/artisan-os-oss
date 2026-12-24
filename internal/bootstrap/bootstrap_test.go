@@ -244,3 +244,119 @@ func TestGateUnits(t *testing.T) {
 		}
 	}
 }
+
+// again prepares an enrolled node with a new token in place, and returns the
+// contents of its identity files.
+func again(t *testing.T) (*Bootstrapper, *fakeHive, *fakeSystemd, func() string) {
+	t.Helper()
+	b, hive, sd, _ := setup(t)
+	hive.resp.Address = "198.19.7.21"
+	b.CAFile = "/etc/artisan/hive-ca.pem"
+	if _, err := b.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(b.TokenFile, []byte("second\n"), 0o600)
+	hive.resp.Address, hive.resp.Token = "", "psa.x.new"
+	hive.reqs, sd.units = nil, nil
+	// What the command starts from: nothing of the enrollment but its files.
+	b.Node, b.HiveURL, b.CAFile = "renamed", "", ""
+	return b, hive, sd, func() string {
+		var all string
+		for _, f := range []string{enrollmentFile, tokenFile, keyFile, pubFile} {
+			data, err := os.ReadFile(b.path(f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			all += string(data)
+		}
+		return all
+	}
+}
+
+func isRefused(context.Context, Enrollment) error { return nil }
+
+func TestEnrollAgain(t *testing.T) {
+	b, hive, sd, _ := again(t)
+	old, _ := LoadEnrollment(b.StateDir)
+	hive.resp.EnrolledAt = old.EnrolledAt.Add(time.Hour)
+	shared := ""
+	b.ShareToken = func(p string) error { shared = p; return nil }
+	e, err := b.EnrollAgain(context.Background(), isRefused)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := hive.reqs[0]; len(hive.reqs) != 1 || r.Token != "second" || r.Node != "node-1" || r.PublicKey != old.PublicKey {
+		t.Fatalf("requests = %+v", hive.reqs)
+	}
+	stored, err := LoadEnrollment(b.StateDir)
+	if err != nil || !stored.EnrolledAt.Equal(hive.resp.EnrolledAt) {
+		t.Fatalf("stored %+v, %v", stored, err)
+	}
+	// Everything but the time is as it was.
+	if stored.EnrolledAt = old.EnrolledAt; stored != old || e.CertificateAddress != "198.19.7.21" {
+		t.Errorf("stored %+v, want %+v", stored, old)
+	}
+	if token, _ := os.ReadFile(shared); string(token) != "psa.x.new\n" {
+		t.Errorf("shared token = %q", token)
+	}
+	if _, err := os.Stat(b.TokenFile); !os.IsNotExist(err) {
+		t.Error("one-time token must be removed")
+	}
+	if len(sd.units) != 0 {
+		t.Errorf("started %v on a running node", sd.units)
+	}
+	// The next boot accepts it.
+	if _, err := b.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnrollAgainChangesNothingWhenItFails(t *testing.T) {
+	for name, c := range map[string]struct {
+		prepare func(b *Bootstrapper, hive *fakeHive)
+		check   error
+		want    string
+	}{
+		"hive still accepts the node": {check: errors.New("still accepted"), want: "still accepted"},
+		"no token":                    {prepare: func(b *Bootstrapper, _ *fakeHive) { os.Remove(b.TokenFile) }, want: "a new enrollment token is needed"},
+		"token refused":               {prepare: func(_ *Bootstrapper, h *fakeHive) { h.err = ErrUnauthorized }, want: "enrollment refused"},
+		"hive away":                   {prepare: func(_ *Bootstrapper, h *fakeHive) { h.err = errors.New("connection refused") }, want: "connection refused"},
+		"token for another role":      {prepare: func(_ *Bootstrapper, h *fakeHive) { h.resp.Role = v1alpha1.RoleCombined }, want: "the token was for a combined, but this node is a worker"},
+		"reply for another node":      {prepare: func(_ *Bootstrapper, h *fakeHive) { h.resp.Node = "other" }, want: "unusable enrollment"},
+		"copied disk":                 {prepare: func(b *Bootstrapper, _ *fakeHive) { b.Info.(*fakeInfo).mid = strings.Repeat("b", 32) }, want: "cloned disk"},
+		"host not fit":                {prepare: func(b *Bootstrapper, _ *fakeHive) { b.Info.(*fakeInfo).selinux = false }, want: "SELinux"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, hive, _, files := again(t)
+			if c.prepare != nil {
+				c.prepare(b, hive)
+			}
+			before := files()
+			_, err := b.EnrollAgain(context.Background(), func(context.Context, Enrollment) error { return c.check })
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want %q", err, c.want)
+			}
+			if files() != before {
+				t.Error("the node's identity changed")
+			}
+			// A running node must not be taken out by a failed attempt.
+			if _, ok := b.Quarantined(); ok {
+				t.Error("the node was quarantined")
+			}
+		})
+	}
+}
+
+func TestEnrollAgainNeedsAnEnrolledNode(t *testing.T) {
+	b, hive, _, _ := setup(t)
+	if _, err := b.EnrollAgain(context.Background(), isRefused); err == nil || !strings.Contains(err.Error(), "never enrolled") {
+		t.Fatalf("err = %v", err)
+	}
+	_ = b.quarantine("cloned")
+	if _, err := b.EnrollAgain(context.Background(), isRefused); !errors.Is(err, ErrQuarantined) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(hive.reqs) != 0 {
+		t.Fatal("asked Hive")
+	}
+}

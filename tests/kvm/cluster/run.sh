@@ -5,6 +5,7 @@
 #            once and then finished; it enrolls with its own Hive
 #   guest 2  idles until it gets a join file, then enrolls as a worker and runs
 #            a container with a Hive secret
+#   both     are decommissioned and enroll again while they run
 #   both     come back from a reboot
 #
 # As root on a Linux host with KVM, podman, qemu, OVMF and genisoimage:
@@ -91,6 +92,28 @@ check "peer port answers a peer certificate" "$(q 1 "$members --cert /etc/etcd/p
 check "peer port refuses a worker's certificate" "$(q 1 "$members --cert /root/w.crt --key /root/w.key; echo rc=\$?")" 'rc=[1-9]'
 q 1 'sudo rm -f /root/w.crt /root/w.key /root/worker.json' >/dev/null
 check "firewall opens 7480 and 2379, not 2380" "$(ports_open 2 1)" '^open open closed$'
+
+# ── Enrolling a running node again ───────────────────────────────────────────
+again() { q "$1" 'sudo artisan-bootstrap enroll-again; echo "rc=$?"'; }
+new_token() { # new_token N NODE ROLE
+  hive POST /api/v1/os/enrollment-tokens "{\"role\":\"$3\",\"node\":\"$2\",\"ttl\":\"10m\"}" | jq -r .token |
+    on "$1" 'sudo install -m 0600 /dev/stdin /etc/artisan/enrollment.token'
+}
+since() { q "$1" 'systemctl show -p ActiveEnterTimestampMonotonic --value podraft-daemon; sudo sha256sum /var/lib/artisan/identity/node.key'; }
+check "enroll-again needs a token" "$(again 1)" 'a new enrollment token is needed'
+n=0
+for name in cl-cp-1 cl-worker-1; do
+  n=$((n+1)); role="$(osnode "$name" .role)"; was="$(since "$n")"; enrolled="$(osnode "$name" .enrolled_at)"
+  new_token "$n" "$name" "$role"
+  check "$name is not enrolled again while Hive accepts it" "$(again "$n")" 'hive still accepts the identity'
+  q "$n" 'sudo systemctl restart artisan-bootstrap' >/dev/null
+  check "the service says that $name's token was not used" "$(q "$n" 'systemctl is-active artisan-bootstrap; sudo journalctl -b -u artisan-bootstrap -p err -o cat --no-pager' | xargs)" '^active .*was NOT used'
+  hive DELETE "/api/v1/os/nodes/$name" >/dev/null
+  check "$name enrolls again" "$(again "$n")" 'rc=0'
+  eventually "$name passes its health gates again" "$healthy" gates "$name"
+  check "$name has a new identity in Hive" "$([[ "$(osnode "$name" .enrolled_at)" != "$enrolled" ]] && echo new || echo old)" '^new$'
+  check "$name kept its key, and Hive did not restart" "$([[ "$(since "$n")" == "$was" ]] && echo same || echo changed)" '^same$'
+done
 
 # ── Work for the worker, with a secret ───────────────────────────────────────
 put_secret() { hive PUT /api/v1/projects/shop/secrets/db '{"data":{"password":"kvm-secret-value"}}'; }

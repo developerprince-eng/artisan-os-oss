@@ -1,7 +1,8 @@
 // Command artisan-bootstrap validates the host and enrolls it with Hive on
 // first boot; on later boots it verifies the stored identity and starts the
-// node's role services. Two commands are for operators only: create-cluster
-// starts a new cluster and add-node prepares a node to join it. A timer runs
+// node's role services. Three commands are for operators only: create-cluster
+// starts a new cluster, add-node prepares a node to join it, and enroll-again
+// gives a running node a new identity. A timer runs
 // refresh-control-plane to follow a growing control plane (ADR 0004).
 package main
 
@@ -88,6 +89,7 @@ func join() error {
 	}
 
 	_, err = bootstrap.LoadEnrollment(cfg.StateDir)
+	known := err == nil
 	_, quarantined := b.Quarantined()
 	if errors.Is(err, os.ErrNotExist) && !quarantined {
 		file, err := joiner.Install(ctx)
@@ -112,6 +114,13 @@ func join() error {
 	}
 	if w := cluster.ExpiryWarning(p, time.Now()); w != "" {
 		log.Printf("warning: %s", w)
+	}
+	if known {
+		if _, err := os.Stat(cfg.TokenFile); err == nil {
+			log.Print(unusedToken(cfg.TokenFile, e.Node))
+		}
+		log.Printf("artisan-bootstrap %s: node %s was already enrolled as %s", version, e.Node, e.Role)
+		return nil
 	}
 	log.Printf("artisan-bootstrap %s: node %s enrolled as %s", version, e.Node, e.Role)
 	return nil
@@ -152,7 +161,7 @@ func newBootstrapper(cfg config.Bootstrap) (*bootstrap.Bootstrapper, error) {
 }
 
 // enroller maps Hive's refusal onto bootstrap's quarantine signal.
-type enroller struct{ c *hiveclient.Client }
+type enroller struct{ c bootstrap.Enroller }
 
 func (e enroller) Enroll(ctx context.Context, req v1alpha1.EnrollmentRequest) (v1alpha1.EnrollmentResponse, error) {
 	resp, err := e.c.Enroll(ctx, req)
