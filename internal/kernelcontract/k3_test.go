@@ -146,3 +146,77 @@ func TestSingleKernelAssertionK3Contract(t *testing.T) {
 		t.Fatalf("expected 2 kernel dirs to fail")
 	}
 }
+
+// Regression: rpm-ostree fails with "Packages not found: kernel" when the
+// recipe's minimal/kernel.yaml requests Rocky's "kernel" while the upstream
+// manifest lists it in exclude-packages. The upstream Containerfile must swap
+// that fragment for one that requests the Artisan kernel, and the default
+// Rocky compose must keep using the recipe fragment.
+func TestUpstreamComposeReplacesRecipeKernelRequestK3(t *testing.T) {
+	root := repoRoot(t)
+
+	cf, err := os.ReadFile(filepath.Join(root, "image", "base", "Containerfile.upstream"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfStr := string(cf)
+	recipeCopy := strings.Index(cfStr, "COPY --from=recipe /usr/share/doc/bootc-base-imagectl/manifests ")
+	swap := strings.Index(cfStr, "COPY upstream-kernel.yaml /usr/share/doc/bootc-base-imagectl/manifests/minimal/kernel.yaml")
+	compose := strings.Index(cfStr, "bootc-base-imagectl build-rootfs --manifest=artisan-base-upstream")
+	if swap < 0 {
+		t.Fatal("image/base/Containerfile.upstream does not replace minimal/kernel.yaml with upstream-kernel.yaml")
+	}
+	if recipeCopy < 0 || swap < recipeCopy {
+		t.Error("upstream-kernel.yaml must be copied after the recipe manifests so it is not overwritten")
+	}
+	if compose < 0 || swap > compose {
+		t.Error("upstream-kernel.yaml must be copied before bootc-base-imagectl build-rootfs")
+	}
+
+	frag, err := os.ReadFile(filepath.Join(root, "image", "base", "upstream-kernel.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inPackages := false
+	var requested []string
+	for _, line := range strings.Split(string(frag), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			inPackages = trimmed == "packages:"
+			continue
+		}
+		if inPackages && strings.HasPrefix(trimmed, "- ") {
+			requested = append(requested, strings.TrimSpace(strings.TrimPrefix(trimmed, "- ")))
+		}
+	}
+	if len(requested) == 0 {
+		t.Fatal("image/base/upstream-kernel.yaml requests no packages")
+	}
+	for _, pkg := range requested {
+		if pkg == "kernel" || strings.HasPrefix(pkg, "kernel-") {
+			t.Errorf("image/base/upstream-kernel.yaml requests Rocky kernel package %q", pkg)
+		}
+	}
+	for _, want := range []string{"artisan-kernel-core", "artisan-kernel-modules"} {
+		found := false
+		for _, pkg := range requested {
+			if pkg == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("image/base/upstream-kernel.yaml does not request %q", want)
+		}
+	}
+
+	rocky, err := os.ReadFile(filepath.Join(root, "image", "base", "Containerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rocky), "upstream-kernel.yaml") || strings.Contains(string(rocky), "minimal/kernel.yaml") {
+		t.Error("default Rocky image/base/Containerfile must not replace the recipe kernel manifest")
+	}
+}

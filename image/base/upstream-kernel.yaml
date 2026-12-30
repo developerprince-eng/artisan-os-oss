@@ -1,0 +1,19 @@
+# Replaces the recipe's minimal/kernel.yaml for the experimental
+# KERNEL_FLAVOR=upstream compose only (ADR 0008, K3). The recipe fragment
+# requests the Rocky "kernel" package, and rpm-ostree fails with
+# "Packages not found: kernel" when a requested package is also listed in
+# exclude-packages. Request the Artisan kernel instead; Rocky kernel packages
+# stay excluded by artisan-base-upstream.yaml. The default Rocky compose does
+# not use this file.
+packages:
+  - artisan-kernel-core
+  - artisan-kernel-modules
+
+exclude-packages:
+  - kernel-debug
+  - kernel-debug-core
+  - kernel-debug-modules
+  - kernel-debug-modules-core
+  - kernel-debug-modules-extra
+  - kernel-debug-uki-virt
+  - kernel-debug-uki-virt-addons

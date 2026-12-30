@@ -15,6 +15,8 @@ RUN dnf -y --setopt=install_weak_deps=False install \
 COPY --from=recipe /usr/share/doc/bootc-base-imagectl/manifests /usr/share/doc/bootc-base-imagectl/manifests
 COPY --from=recipe /usr/libexec/bootc-base-imagectl /usr/libexec/bootc-base-imagectl
 COPY artisan-base-upstream.yaml /usr/share/doc/bootc-base-imagectl/manifests/artisan-base-upstream.yaml
+# The recipe's minimal/kernel.yaml requests Rocky's "kernel"; swap it for the Artisan kernel request.
+COPY upstream-kernel.yaml /usr/share/doc/bootc-base-imagectl/manifests/minimal/kernel.yaml
 RUN --mount=type=bind,from=kernel-rpms,target=/run/kernel-rpms \
     set -eux; \
     test -d /run/kernel-rpms/repodata; \
