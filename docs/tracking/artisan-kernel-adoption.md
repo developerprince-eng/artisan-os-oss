@@ -18,7 +18,7 @@ In progress, Passed, Failed, Blocked.
 | ID | Work package | Depends on | Implementation | Validation |
 | --- | --- | --- | --- | --- |
 | K0 | Inventory, baseline and ADR | — | Passed | Blocked: combined regression failed at missing `shellcheck`; no restorable lab baseline saved |
-| K1 | Verified upstream source and build config | K0 | Not started | Not started |
+| K1 | Verified upstream source and build config | K0 | Passed | Passed |
 | K2 | Kernel RPM packaging and reproducible inputs | K1 | Not started | Not started |
 | K3 | Experimental bootc image integration | K2 | Not started | Not started |
 | K4 | Security, provenance and CI isolation | K2, K3 | Not started | Not started |
@@ -255,3 +255,30 @@ sys	0m4.754s
 make exit code: 2
 end: 2026-12-30T03:49:49+02:00
 ```
+
+## K1 — Verified upstream source and build config
+
+Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11`.
+
+### Verified source and key pins (`manifests/kernel.env`)
+
+| Field | Verified value |
+| --- | --- |
+| Upstream version | `7.3.11` |
+| Tarball URL | `https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.11.tar.xz` |
+| Signature URL | `https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.11.tar.sign` |
+| `linux-7.3.11.tar.xz` SHA-256 | `8113b22d40f3b971283e134e5c666b3ad7f3874d9c1e9bbc0356ca3ff6cfc65e` (matches `sha256sums.asc`) |
+| Uncompressed `linux-7.3.11.tar` SHA-256 | `586348cc8bec11b8b81d01487e9d63dca2c404b3874ba5c15336242ff7d623a3` |
+| Verified GPG key | `647F28654894E3BD457199BE38DBBDC86092693E` (`Greg Kroah-Hartman <gregkh@kernel.org>`, fetched via kernel.org WKD; public key in `kernel/keys/gregkh-647F28654894E3BD457199BE38DBBDC86092693E.asc`) |
+| Pinned EL10 builder base image | `quay.io/rockylinux/rockylinux@sha256:aec7b43ad559a9374e65e18a201a3e837a77073e4cdc514b086b3cc717488e80` |
+| Mapped x86_64 config | `kernel/configs/x86_64.config` (10,621 lines, mapped from Rocky 10.3 `6.12.0-264.29.1.el10_3.x86_64` via `make ARCH=x86_64 olddefconfig`, SHA-256 `28baa301c8cd33d8a8c42a61f56b1f9776024ce30cb2120eca916f8b2beca654`) |
+| Patch series | `kernel/patches/series` (empty; unmodified upstream 7.3.11) |
+
+### Verification executed
+
+- `bash -n scripts/fetch-kernel.sh scripts/kernel-config.sh` — exit 0
+- `KERNEL_CACHE_DIR=/var/tmp/artisan-kernel-7.3.11/cache make kernel-source` — exit 0 (`VALIDSIG 647F28654894E3BD457199BE38DBBDC86092693E`, `.tar.xz` and uncompressed `.tar` SHA-256 verified)
+- `make kernel-config` — exit 0 (46 required symbols verified: cgroups v2, namespaces, seccomp, SELinux + LSM ordering, audit, overlayfs/ext4/xfs/erofs/fs-verity/dm-crypt/LVM/virtio/NVMe, nftables/conntrack/bridge/veth/WireGuard/BPF/BTF, KVM/EFI stub, hardening)
+- Negative tests: tampered SHA-256, tampered GPG signature, and missing `CONFIG_SECURITY_SELINUX` all failed closed (non-zero exit)
+- `go test ./...` and `go vet ./... && GOOS=linux go vet ./...` — exit 0
+
