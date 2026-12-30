@@ -6,7 +6,7 @@ GO ?= go
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BINARIES := artisan-bootstrap artisan-host-broker artisan-os-agent
 
-.PHONY: all build test vet lint coverage base-image verify-base rpm kernel-source kernel-config kernel-rpm os-image sbom scan sign qcow2 installer metadata test-disks test-kvm dist publish-gitlab publish-github promote clean
+.PHONY: all build test vet lint coverage base-image verify-base rpm kernel-source kernel-config kernel-rpm os-image sbom scan sign qcow2 installer metadata test-disks test-kvm test-kernel-boot dist publish-gitlab publish-github promote clean
 
 all: test build
 
@@ -27,7 +27,7 @@ coverage:
 	$(GO) tool cover -func=build/coverage.out | tail -n1
 
 lint:
-	shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh tests/kvm/rollout/*.sh
+	shellcheck -x -P SCRIPTDIR -S warning scripts/*.sh tests/kvm/*.sh tests/kvm/milestone/*.sh tests/kvm/e2e/*.sh tests/kvm/cluster/*.sh tests/kvm/rollout/*.sh tests/kvm/kernel-boot.sh
 
 verify-base:          ## Verify provenance, architecture, bootc label and digest
 	bash scripts/verify-base.sh
@@ -80,6 +80,9 @@ publish-github:       ## Push build/dist to GitHub Packages (ghcr.io)
 
 test-kvm:             ## Boot, enroll, upgrade and roll back real VMs
 	bash tests/kvm/run.sh
+
+test-kernel-boot:      ## Experimental upstream-kernel boot test in disposable QEMU guests (KERNEL_FLAVOR=upstream IMAGE=...@sha256:...)
+	bash tests/kvm/kernel-boot.sh
 
 promote:              ## Promote the tested digest (CHANNEL=canary|stable) without rebuilding
 	bash scripts/promote.sh $(CHANNEL)
