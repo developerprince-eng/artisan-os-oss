@@ -18,19 +18,30 @@ import (
 )
 
 func main() {
-	root := flag.String("root", ".", "this repository")
-	out := flag.String("out", "build", "directory with vulnerabilities.json and kernel-modules.txt")
-	arch := flag.String("arch", "x86_64", "architecture of the image")
-	exceptions := flag.String("exceptions", "", "path to vulnerability exceptions JSON (defaults to <root>/security/vulnerability-exceptions.json)")
-	flag.Parse()
-	passed, err := run(*root, *out, *arch, *exceptions, time.Now().UTC(), os.Stdout)
+	os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr, time.Now().UTC()))
+}
+
+// cli parses the command line and returns the exit code: 0 when the gate
+// passes, 1 when it fails, 2 on a usage or input error.
+func cli(args []string, stdout, stderr io.Writer, now time.Time) int {
+	fs := flag.NewFlagSet("artisan-vulngate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := fs.String("root", ".", "this repository")
+	out := fs.String("out", "build", "directory with vulnerabilities.json and kernel-modules.txt")
+	arch := fs.String("arch", "x86_64", "architecture of the image")
+	exceptions := fs.String("exceptions", "", "path to vulnerability exceptions JSON (defaults to <root>/security/vulnerability-exceptions.json)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	passed, err := run(*root, *out, *arch, *exceptions, now, stdout)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(2)
+		fmt.Fprintln(stderr, "error:", err)
+		return 2
 	}
 	if !passed {
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func resolveExceptionsPath(root, override string) string {
