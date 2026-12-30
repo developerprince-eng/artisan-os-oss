@@ -22,7 +22,7 @@ In progress, Passed, Failed, Blocked.
 | K2 | Kernel RPM packaging and reproducible inputs | K1 | Passed | Passed: full -ba build produced the four binary RPMs, SRPM, repodata and provenance (unsigned, dev only) |
 | K3 | Experimental bootc image integration | K2 | Passed | Passed: upstream base and OS image composed, verify-base, bootc lint and in-image checks passed (WSL artisan-lab; no boot test, that is K5) |
 | K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: isolation tests, ShellCheck and zstd base lint passed; live upstream scan ran and the vulnerability gate FAILED (67 open High or Critical findings, none excused) |
-| K5 | Single-VM installation and boot | K3, K4 | Not started | Not started |
+| K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS artisan-boot-theme.service fails on read-only /boot |
 | K6 | Three-node Hive lifecycle and failure tests | K5 | Not started | Not started |
 | K7 | Benchmarks and vulnerability delta | K5, K6 | Not started | Not started |
 | K8 | Soak, hardware validation and promotion decision | K6, K7 | Not started | Not started |
@@ -441,3 +441,74 @@ Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-ker
 - Kernel: the SBOM lists `artisan-kernel-core` and `artisan-kernel-modules` 7.3.11-artisan.1 and `linux-kernel` 7.3.11-artisan.1.x86_64, and grype reported 0 matches against any kernel artifact. That is not evidence the kernel is free of vulnerabilities; matching for the custom kernel package needs separate review (K7).
 - Largest High groups with no fix published: qemu-kvm (11), aardvark-dns (6), skopeo (5). Fixable High findings include Go modules in skopeo, podman and podraft-daemon, and libcap `CVE-2026-4878`.
 - No exceptions were added and the gate was not weakened. Nothing signed, pushed or merged. K5 not started.
+
+## K5 — Single-VM installation and boot
+
+Run on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11`. **All results in this section are WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.** Nothing signed, pushed, merged, tagged, published or promoted. K6 not started.
+
+### Deliverables
+
+- `tests/kvm/kernel-boot.sh` and `make test-kernel-boot`: installs a digest-pinned upstream image to a disposable raw disk with `bootc install to-disk --via-loopback --generic-image --filesystem ext4` (serial console kernel arguments, throwaway lab-only root SSH key), boots overlays in QEMU/KVM under UEFI (OVMF, Secure Boot off) and BIOS (SeaBIOS), runs guest checks over SSH and keeps serial consoles, journals and `results.txt`. It refuses the Rocky flavor, unpinned images, images not labeled `io.artisan.os.kernel-flavor=upstream`, and LAB directories under `/mnt`. It is not referenced by release, publish, promote or sign targets or by CI.
+- Disk cleanup: by default the script deletes its own `disk.raw`, `disk.qcow2`, `uefi.qcow2`, `bios.qcow2` and `uefi.vars` on exit (also on failure), keeping logs, consoles, results and `disk.sha256`. `KEEP_DISKS=1` keeps them. It refuses to start when the LAB filesystem has less than `MIN_FREE_GB` (default 30) GiB free.
+- `internal/kernelcontract/k5_test.go`: contract tests for isolation from release paths, refusal of the Rocky flavor, unpinned images and unknown firmware, disk cleanup (default, `KEEP_DISKS=1`, unmarked directory) and the free-space refusal.
+
+### Image and disk
+
+- Image under test: `localhost/artisan/os-upstream@sha256:d721d76702026dcf7da2ff110c5ef546a291479587e60294f5b39ef58d2b837d` (zstd upstream base, kernel `7.3.11-artisan.1.x86_64`, unsigned, dev only).
+- Installed disk: `disk.raw` SHA-256 `eea0dc7e07b1c53306cd619d98175730c1978b0153467285bd575073a4ad294c`; `disk.qcow2` SHA-256 `c462e34bcb120e4a16a2622b5d1e684635e1e856d4b0bb5c9d2e3c4476f87e7e` (recorded in `/var/tmp/artisan-kernel-7.3.11/k5-final/disk.sha256`; the disk images themselves were removed by the cleanup). Each install creates a new filesystem UUID, so disk hashes differ between installs.
+- Earlier manual install (11:24): `disk.raw` `1d276191985c04e09177b8f5a5a80e67d17ad174864d1d92ae180ae0d224f86c`, `disk.qcow2` `9c3d6ad4976ec8bbb2fd2fbe94f71804c253d3a938517857fab78e3af1325813`; it booted under UEFI and BIOS with the same guest results.
+
+### Final run (`make test-kernel-boot`, 18:24–18:27, `LAB=/var/tmp/artisan-kernel-7.3.11/k5-final`)
+
+Result: `DONE failures=0`, exit 0. Log: `/var/tmp/artisan-kernel-7.3.11/k5/run-final.log`.
+
+| Check | UEFI (q35, OVMF, Secure Boot off) | BIOS (pc, SeaBIOS) |
+| --- | --- | --- |
+| Reachable over SSH | PASS | PASS |
+| `uname -r` = `7.3.11-artisan.1.x86_64` | PASS | PASS |
+| Firmware mode detected | PASS (uefi) | PASS (bios) |
+| `getenforce` = Enforcing | PASS | PASS |
+| No AVC denials (journal and `ausearch`) | PASS (0) | PASS (0) |
+| `bootc status` booted digest = `sha256:d721d767…` | PASS | PASS |
+| Single modules directory `7.3.11-artisan.1.x86_64` | PASS | PASS |
+| Only `artisan-kernel-core` and `artisan-kernel-modules` | PASS | PASS |
+| `virtio_blk` and `virtio_net` loaded | PASS | PASS |
+| cgroups v2 (`cgroup2fs`, podman `v2`) | PASS | PASS |
+| Network default route | PASS (`enp0s2`) | PASS (`ens3`) |
+| Kernel taint 0 | PASS | PASS |
+| Podman runs `alpine:3.22` as `container_t` | PASS | PASS |
+| `systemctl is-system-running` | `running`, no failed units | `degraded`: `artisan-boot-theme.service` failed |
+| Rollback deployment | none | none |
+| Secure Boot | disabled (unsupported); not tested | n/a |
+
+- Serial consoles: `k5-final/uefi.console` SHA-256 `b3fb17c6974c38a73409de46dc59ccb3270619a21f45847847965295ba709a05`, `k5-final/bios.console` SHA-256 `ea88418673a1551184c21db844c8efbce3b9edd290ed4062ac85a419247fcece`. The UEFI console shows `Secure boot disabled`.
+- QEMU commands are saved in `k5-final/uefi-qemu.cmd` and `k5-final/bios-qemu.cmd`.
+- Kernel command line (both): `BOOT_IMAGE=(hd0,gpt3)/boot/ostree/default-0c8d1a25da99896ba3901a85695c7ecee8f8fd931500865e0b797405e8e2602b/vmlinuz-7.3.11-artisan.1.x86_64 root=UUID=d8915551-4075-41b9-9980-6fd3ec5578f5 rw console=tty0 console=ttyS0,115200n8 ostree=/ostree/boot.1/default/0c8d1a25da99896ba3901a85695c7ecee8f8fd931500865e0b797405e8e2602b/0`.
+- OS: `Artisan OS 0.2.0 (Rocky Linux 10.3)`.
+- `dmesg` errors (both): `virt/tdx: TDX not supported by the host platform` and `SELinux: systemd-tmpfile ... wrote to checkreqprot. This is no longer supported.`
+- `dmesg` warnings (both): `CPA detected W^X violation: 8000000000000123 -> 0000000000000123` in a module range, and `full-width counters, Intel PMU driver`. BIOS also logs `acpi PNP0A03:00: fail to add MMCONFIG information`. The W^X warning needs review; it did not stop the boot and taint stayed 0.
+- Clocksource watchdog: `clocksource: Watchdog remote CPU 1 read timed out` (UEFI) and `... CPU 3 read timed out` (BIOS), after boot completed. Not fatal in these runs; watch it in longer runs.
+
+### Findings
+
+- **BIOS `artisan-boot-theme.service` failure:** `mkdir: cannot create directory '/boot/grub2/themes': Read-only file system`. On BIOS, `/boot` is the root filesystem mounted read-only and the unit's read-write remount did not take effect; on UEFI the same unit succeeded. Boot itself is unaffected. Not fixed in K5.
+- **`artisan-bootstrap` restart loop (expected):** `hive_url is not configured in /etc/artisan/bootstrap.json and there is no /etc/artisan/join.json`. The disk has no enrollment data, so the unit keeps retrying; it stays `activating`, so it is not listed by `systemctl --failed`.
+- Podman in the guest rejected loading a saved `alpine` OCI archive ("rejected by policy") and then pulled the image from the registry; the signature policy stayed in force.
+
+### Repository checks
+
+- `make lint` (ShellCheck): passed. `go vet ./...`: passed. `go test -race -cover ./...`: all packages passed; `internal/kernelcontract` is an external test package and reports no statements.
+
+### D: drive full incident
+
+- During earlier K5 runs on 2026-12-30, repeated disk installs left several 20 GiB raw images (sparse, about 1.7–2.1 GiB allocated each) plus overlays under `/var/tmp/artisan-kernel-7.3.11/k5*`. The WSL `artisan-lab` disk lived on `D:`, which reached 0 bytes free, and WSL stopped responding before the tracker and commit could be written.
+- Recovery (done outside this work): the `artisan-lab` vhdx was moved to `C:WSLartisan-lab`.
+- Cleanup approved by the user: 21 disk image files (`*.raw`, `*.qcow2`, `*.vars`) under `/var/tmp/artisan-kernel-7.3.11/k5` and `/var/tmp/artisan-kernel-7.3.11/k5-script` were deleted. Consoles, QEMU command files, results, `disk.sha256` files and install logs were kept. Sizes and SHA-256 values of the deleted files are in `/var/tmp/artisan-kernel-7.3.11/k5/deleted-disk-images.txt` and `deleted-disk-images.sha256`.
+- Mitigation: the boot-test script now removes its disk images by default and refuses to start with less than 30 GiB free.
+
+### Deferred / not covered in K5
+
+- Rocky 10 host gate: no native Rocky 10 or bare-metal boot. K0 recorded no restorable lab baseline.
+- Secure Boot, ARM (aarch64) and GPU: not tested, no evidence.
+- Rollback: not tested; the fresh install has no rollback deployment.
+- The upstream vulnerability gate still fails (K4 follow-up); K5 does not change it.
