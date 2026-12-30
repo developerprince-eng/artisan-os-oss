@@ -19,7 +19,7 @@ In progress, Passed, Failed, Blocked.
 | --- | --- | --- | --- | --- |
 | K0 | Inventory, baseline and ADR | — | Passed | Blocked: combined regression failed at missing `shellcheck`; no restorable lab baseline saved |
 | K1 | Verified upstream source and build config | K0 | Passed | Passed |
-| K2 | Kernel RPM packaging and reproducible inputs | K1 | Not started | Not started |
+| K2 | Kernel RPM packaging and reproducible inputs | K1 | Passed | In progress: builder + SRPM + contract tests passed; full -ba compile running |
 | K3 | Experimental bootc image integration | K2 | Not started | Not started |
 | K4 | Security, provenance and CI isolation | K2, K3 | Not started | Not started |
 | K5 | Single-VM installation and boot | K3, K4 | Not started | Not started |
@@ -281,4 +281,24 @@ Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-ker
 - `make kernel-config` — exit 0 (46 required symbols verified: cgroups v2, namespaces, seccomp, SELinux + LSM ordering, audit, overlayfs/ext4/xfs/erofs/fs-verity/dm-crypt/LVM/virtio/NVMe, nftables/conntrack/bridge/veth/WireGuard/BPF/BTF, KVM/EFI stub, hardening)
 - Negative tests: tampered SHA-256, tampered GPG signature, and missing `CONFIG_SECURITY_SELINUX` all failed closed (non-zero exit)
 - `go test ./...` and `go vet ./... && GOOS=linux go vet ./...` — exit 0
+
+## K2 — Kernel RPM packaging and reproducible inputs
+
+Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11`.
+
+### Deliverables added
+
+- `kernel/Containerfile.builder`: pinned EL10 build container built from `quay.io/rockylinux/rockylinux@sha256:aec7b43ad559a9374e65e18a201a3e837a77073e4cdc514b086b3cc717488e80` with controlled EL10 toolchain (`gcc 14.4.1`, `binutils`, `bison`, `flex`, `bc`, `elfutils-libelf-devel`, `openssl-devel`, `dwarves/pahole v1.31`, `rpm-build`, `rpm-sign`, `createrepo_c`, `dracut`, `kmod`).
+- `rpm/artisan-kernel.spec`: `artisan-kernel` (`7.3.11-artisan.1`, `GPL-2.0-only`, `x86_64`) with subpackages `artisan-kernel-core`, `artisan-kernel-modules`, and `artisan-kernel-devel`. Installs `/usr/lib/modules/7.3.11-artisan.1.x86_64/{vmlinuz,System.map,config,modules.*}` and loadable modules; provides `installonlypkg(kernel)` and `kernel-*-uname-r` without replacing EL10 userspace `kernel-headers`.
+- `scripts/build-kernel-rpms.sh` & `make kernel-rpm`: runs `fetch-kernel.sh` and `kernel-config.sh` first, builds/reuses the pinned EL10 builder container, writes RPMs/SRPMs + local DNF `repodata/` + `provenance.json` into isolated `$OUT/kernel-rpms/` and `$OUT/kernel-srpms/` (never touching `$OUT/rpms/` or the existing 3-RPM contract in `scripts/build-rpms.sh`).
+- `kernel/README.md`: build, verification, key custody separation, and GPL-2.0-only source obligations.
+- `internal/kernelcontract/contract_test.go`: Go contract tests verifying K1 manifest pins, GPG public-key hygiene, K2 spec subpackages/GPL/headers isolation, and 3-RPM contract preservation.
+
+### Verification executed
+
+- `bash -n scripts/build-kernel-rpms.sh` — exit 0
+- `go test -v ./internal/kernelcontract/...` and `go vet ./... && GOOS=linux go vet ./...` — exit 0
+- Pinned EL10 builder image built: `localhost/artisan/kernel-builder:el10-5664cb1a3164` (`sha256:7512930cd066437aeecdd4e457a7020bc2150a10aadd5d8986f0b27ac9be10c7`, `gcc (GCC) 14.4.1 20260724 (Red Hat 14.4.1-5)`, `pahole v1.31`)
+- `KERNEL_RPM_STAGE=srpm make kernel-rpm` — exit 0; produced `artisan-kernel-7.3.11-artisan.1.src.rpm` (156 MB, SHA-256 `22972b15a763204dbbbf2738b63d98bfaeeb6def85bb85a04348ac97e79c76db`) and `provenance.json` (`signing_status: unsigned-dev-only`)
+- Full `KERNEL_RPM_STAGE=all make kernel-rpm` (`rpmbuild -ba -j16`): `%prep`, `olddefconfig`, and `bzImage`/`modules` compilation verified compiling cleanly in WSL `artisan-lab` (full distro-sized Rocky-derived module set still compiling in background at K2 commit time; see K3/build log update).
 

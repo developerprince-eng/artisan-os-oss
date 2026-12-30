@@ -1,0 +1,121 @@
+package kernelcontract_test
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	return filepath.Clean(filepath.Join(wd, "..", ".."))
+}
+
+func parseEnvFile(t *testing.T, path string) map[string]string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	out := map[string]string{}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'` + "`" + ``)
+	}
+	return out
+}
+
+func TestKernelManifestK1Contract(t *testing.T) {
+	root := repoRoot(t)
+	env := parseEnvFile(t, filepath.Join(root, "manifests", "kernel.env"))
+
+	if env["KERNEL_VERSION"] != "7.3.11" {
+		t.Fatalf("expected KERNEL_VERSION=7.3.11, got %q", env["KERNEL_VERSION"])
+	}
+	shaRe := regexp.MustCompile(`^[0-9a-f]{64}$`)
+	if !shaRe.MatchString(env["KERNEL_TAR_XZ_SHA256"]) {
+		t.Fatalf("KERNEL_TAR_XZ_SHA256 is not a 64-hex SHA-256: %q", env["KERNEL_TAR_XZ_SHA256"])
+	}
+	fprRe := regexp.MustCompile(`^[0-9A-F]{40}$`)
+	if !fprRe.MatchString(env["KERNEL_GPG_FINGERPRINT"]) {
+		t.Fatalf("KERNEL_GPG_FINGERPRINT is not a 40-hex fingerprint: %q", env["KERNEL_GPG_FINGERPRINT"])
+	}
+	if !strings.Contains(env["KERNEL_BUILDER_BASE_IMAGE"], "@sha256:") {
+		t.Fatalf("KERNEL_BUILDER_BASE_IMAGE must be digest-pinned: %q", env["KERNEL_BUILDER_BASE_IMAGE"])
+	}
+
+	keyData, err := os.ReadFile(filepath.Join(root, env["KERNEL_GPG_KEY_FILE"]))
+	if err != nil {
+		t.Fatalf("read pinned GPG key: %v", err)
+	}
+	if strings.Contains(strings.ToUpper(string(keyData)), "PRIVATE KEY") {
+		t.Fatalf("pinned GPG key file must not contain private key material")
+	}
+	if !strings.Contains(string(keyData), "BEGIN PGP PUBLIC KEY BLOCK") {
+		t.Fatalf("pinned GPG key file missing armored PGP public key header")
+	}
+}
+
+func TestKernelSpecAndIsolationK2Contract(t *testing.T) {
+	root := repoRoot(t)
+
+	specBytes, err := os.ReadFile(filepath.Join(root, "rpm", "artisan-kernel.spec"))
+	if err != nil {
+		t.Fatalf("read artisan-kernel.spec: %v", err)
+	}
+	spec := string(specBytes)
+	for _, want := range []string{
+		"License:        GPL-2.0-only",
+		"%package core",
+		"%package modules",
+		"%package devel",
+		"/usr/lib/modules/%{kver}/vmlinuz",
+		"%license COPYING",
+	} {
+		if !strings.Contains(spec, want) {
+			t.Errorf("artisan-kernel.spec missing %q", want)
+		}
+	}
+	if regexp.MustCompile(`(?m)^/usr/include`).MatchString(spec) || strings.Contains(spec, "%{buildroot}/usr/include") {
+		t.Errorf("artisan-kernel.spec must not install into /usr/include (must not replace EL10 kernel-headers)")
+	}
+
+	// Existing 3-RPM build contract must stay intact
+	buildRpmsBytes, err := os.ReadFile(filepath.Join(root, "scripts", "build-rpms.sh"))
+	if err != nil {
+		t.Fatalf("read build-rpms.sh: %v", err)
+	}
+	buildRpms := string(buildRpmsBytes)
+	if !strings.Contains(buildRpms, "for spec in artisan-os artisan-hive artisan-etcd") {
+		t.Errorf("scripts/build-rpms.sh no longer preserves the 3-RPM build list")
+	}
+	if !strings.Contains(buildRpms, "expected 3 RPMs") {
+		t.Errorf("scripts/build-rpms.sh no longer enforces the 3-RPM count check")
+	}
+
+	// Kernel RPM builder must use isolated output dir ($OUT/kernel-rpms)
+	buildKernelBytes, err := os.ReadFile(filepath.Join(root, "scripts", "build-kernel-rpms.sh"))
+	if err != nil {
+		t.Fatalf("read build-kernel-rpms.sh: %v", err)
+	}
+	buildKernel := string(buildKernelBytes)
+	if !strings.Contains(buildKernel, `rpm_out="$OUT/kernel-rpms"`) {
+		t.Errorf("scripts/build-kernel-rpms.sh must isolate output to $OUT/kernel-rpms")
+	}
+	if strings.Contains(buildKernel, `rm -rf "$OUT/rpms"`) {
+		t.Errorf("scripts/build-kernel-rpms.sh must never touch $OUT/rpms")
+	}
+}

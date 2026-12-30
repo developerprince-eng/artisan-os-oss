@@ -6,7 +6,7 @@ GO ?= go
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BINARIES := artisan-bootstrap artisan-host-broker artisan-os-agent
 
-.PHONY: all build test vet lint coverage base-image verify-base rpm kernel-source kernel-config os-image sbom scan sign qcow2 installer metadata test-disks test-kvm dist publish-gitlab publish-github promote clean
+.PHONY: all build test vet lint coverage base-image verify-base rpm kernel-source kernel-config kernel-rpm os-image sbom scan sign qcow2 installer metadata test-disks test-kvm dist publish-gitlab publish-github promote clean
 
 all: test build
 
@@ -43,6 +43,9 @@ kernel-source:        ## Fetch and GPG-verify the pinned upstream Linux kernel t
 
 kernel-config:        ## Validate the upstream Linux kernel config against required symbols
 	bash scripts/kernel-config.sh
+
+kernel-rpm:           ## Build experimental upstream Linux kernel RPMs and SRPM
+	bash scripts/build-kernel-rpms.sh
 
 os-image: verify-base ## Build the bootable OCI candidate from pinned inputs
 	bash scripts/build-image.sh
