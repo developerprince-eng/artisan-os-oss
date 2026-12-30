@@ -23,7 +23,7 @@ In progress, Passed, Failed, Blocked.
 | K3 | Experimental bootc image integration | K2 | Passed | Passed: upstream base and OS image composed, verify-base, bootc lint and in-image checks passed (WSL artisan-lab; no boot test, that is K5) |
 | K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: isolation tests, ShellCheck and zstd base lint passed; live upstream scan ran and the vulnerability gate FAILED (67 open High or Critical findings, none excused) |
 | K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS boot theme failure fixed afterwards, see the boot theme fix section |
-| K6 | Three-node Hive lifecycle and failure tests | K5 | Passed | Passed in the WSL QEMU/KVM lab: three-node lifecycle and failure checks 68/68, kernel and SELinux checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate). OS rollout lifecycle blocked: experimental images are unsigned |
+| K6 | Three-node Hive lifecycle and failure tests | K5 | Passed | Passed in the WSL QEMU/KVM lab, criteria 1-10 including the Hive OS rollout, negative signature tests and rollback, with a lab registry and lab-only key (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
 | K7 | Benchmarks and vulnerability delta | K5, K6 | Not started | Not started |
 | K8 | Soak, hardware validation and promotion decision | K6, K7 | Not started | Not started |
 
@@ -631,5 +631,70 @@ Second run, `make test-kernel-cluster`, 23:03-23:13, `LAB=/var/tmp/artisan-kerne
 | 10 OS rollout lifecycle through Hive | Blocked: experimental upstream images are unsigned, and the node broker accepts only signed images from the release repository; signing with production keys is not allowed. Needs lab-only signing and registry set up for this, which is a separate decision |
 
 Not covered: real Rocky 10 hosts, bare metal, Secure Boot, ARM and GPU. BIOS firmware was not used for the cluster guests (grow.sh boots UEFI).
+
+Host checks: `make lint`, `go vet ./...` and `go test -race -cover ./...` passed; default Rocky `verify-base` passed.
+
+## K6 retest with lab key and lab registry
+
+Run on 2026-12-30/31 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11`. **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.** Nothing signed with production keys, pushed to a real registry, merged, tagged, published or promoted. K7 not started. podman-hive unchanged.
+
+### Lab registry
+
+- Container `artisan-k6-lab-registry` (`docker.io/library/registry:2`), host network, listening only on `127.0.0.1:443`, TLS with a lab-only CA. Data under `/var/tmp/artisan-kernel-7.3.11/lab-registry/`.
+- The name `host18.example.internal` resolves to `127.0.0.1` only inside a private mount namespace on the host (bind mount of a hosts file), and to `198.19.9.2` (the host as seen by QEMU user networking) in the disposable guests' `/etc/hosts`. The host's `/etc/hosts` was not changed.
+- The first attempt used a published port (`-p 127.0.0.1:443:5000`), which did not answer; it was replaced by the host-network setup above.
+
+### Lab keys
+
+- `/var/tmp/artisan-kernel-7.3.11/lab-keys/lab.key` and `lab.pub` (lab signing key), `wrong.key` and `wrong.pub` (a second lab key for the wrong-key test). Private keys are mode 0600 and outside the repository.
+- The lab public key was passed to the image build with `RELEASE_KEYS_DIR=/var/tmp/artisan-kernel-7.3.11/lab-keys/pub`, the existing build input for upstream release keys. Nothing was added to `security/keys/` or `security/keys-upstream/`.
+- Signing used `ALLOW_UPSTREAM_LAB_SIGN=1` and `UPSTREAM_COSIGN_KEY` pointing at the lab key, through `scripts/sbom-scan-sign.sh sign`.
+
+### Lab public key location
+
+- The repository tracks no `.pub`, `.key` or `.pem` file, and no public key text. `security/keys/` and `security/keys-upstream/` hold only their README.
+- `/usr/lib/artisan/release-keys/lab.pub` (SHA-256 `261ff478287c402fadfe864a4b77d389839a3824d9eb6bbc82d941e8ac05cdb6`) is present in the lab images built for this retest: `host18.example.internal/artisan/os-upstream` 0.2.0 and 0.2.1 and the variants built from 0.2.1.
+- It is absent from the earlier candidate `localhost/artisan/os-upstream@sha256:5c1489f0da4187dafad900a36291aca5d19ac65bb5bd941e1e44367992e0aa40`, whose release-keys directory is empty, and from the Rocky base `localhost/artisan/rocky-bootc@sha256:07763d627c731043345e57975e6c0a1debcd2190dd679f2a3320917f2bd620c6`.
+- Older Rocky lab images (`host18.example.internal/artisan/os:0.2.0-c8dlab`, `0.2.2-c8dlab`) contain a file named `lab.pub` with a different content (SHA-256 starting `df68fc7643f3d6f8`), from earlier rollout lab work.
+
+### Images (registry digests)
+
+| Image | Digest | Signature check with lab.pub |
+| --- | --- | --- |
+| A: 0.2.0, install image | `sha256:758484922cf0f0308f2b81ff193ce6a9e7131fd6cb32caee12162f57974e754c` | verified |
+| B: 0.2.1, rollout target | `sha256:0422c3e86d7cb40696d27bfbe8578c2bad1eb3f155b04d7f58f036b834047ac4` | verified |
+| unsigned 0.2.2 | `sha256:dbfa819689c23f1856f75a1f62c405136d42e511eade0ae71496b9445ac75c80` | refused |
+| wrong key 0.2.2 (signed with wrong.key) | `sha256:e7cdd8dffa468d9810a85804b290430adf09d0aec2a6281144b62dbe0e7c9f0d` | refused (verified with wrong.pub) |
+| broken 0.2.3 (Hive daemon removed) | `sha256:878af70f062a335da3a8a7c208631cca7b4d71ebc0ce0cda9ba5c1280bf39a6f` | verified |
+
+The install image A differs from `5c1489f0` because it carries the lab public key; its local storage digest is `sha256:cc8eac78b58d005efd560f280b25bb5ec6c64aa98a5c8b9cce20d8e454f23446`. The guests reported that local digest as their booted digest before the rollout.
+
+### Guest trust (test lab only)
+
+- The broker's repository allowlist is read from `/etc/artisan/broker.json` when present, otherwise from the image's `/usr/lib/artisan/broker.json` (`internal/config`). The test writes `/etc/artisan/broker.json` with `host18.example.internal/artisan/os-upstream` in the three disposable control-plane guests only. The shipped broker policy is unchanged.
+- The signature policy stays `sigstoreSigned` for `host18.example.internal/artisan` with the keys in `/usr/lib/artisan/release-keys`, which hold only the lab public key in these images. The test checks this on each control-plane node.
+- The lab registry CA was added to the guests' trust for that registry only.
+- SELinux stayed enforcing; no AVC denials.
+
+### Run
+
+`make test-kernel-cluster` with the rollout inputs, 00:11-00:33, `LAB=/var/tmp/artisan-kernel-7.3.11/k6-full`. Result: `DONE failures=0`, exit 0.
+
+An earlier attempt at 23:56 was stopped because of a quoting bug in the test script's policy check and its rollout status parsing (jq expressions lost their `\` escapes). The bug was in the test script only, not in the images or trust. It was fixed and the run was repeated from scratch.
+
+| Criterion | Result | Evidence |
+| --- | --- | --- |
+| 1-8 Three-node lifecycle and failure checks (grow.sh) | Passed | grow.sh exit 0, 68 PASS, 0 FAIL |
+| 9 Upstream kernel, SELinux, booted image | Passed | all four guests: kernel `7.3.11-artisan.1.x86_64`, Enforcing, 0 AVC, booted image A |
+| 10a Unsigned image refused | Passed | rollout halted at staging, gr-cp-1 uncordoned, no reboot |
+| 10b Wrong-key image refused | Passed | rollout halted at staging, gr-cp-1 uncordoned, no reboot |
+| 10c Rollout to 0.2.1 on all three control-plane nodes | Passed | rollout Completed; each node booted `sha256:0422c3e8...` by bootc and reported it to Hive; kernel, SELinux, no failed units, Ready and uncordoned; etcd three voters; worker workloads survived |
+| 10d Broken signed image rolled back | Passed | rollout Halted, gr-cp-1 rolled back to `sha256:0422c3e8...` and stays cordoned; gr-cp-2 and gr-cp-3 stayed on the good digest; etcd three voters; worker workloads survived |
+
+The worker was not a rollout target; it kept its containers.
+
+Installed base disk SHA-256 `0933f824bcb3523b7e9976824d74676568ec9556408b19e2e1808ef2044073c6`. Results SHA-256 `af04f8d7b018086e1d496ec77f65d2645b9cc705d9de8858076178554a7727ad`; grow results SHA-256 `3531a6a32eabdc94ff44303a4db5ea0e219b758d007451d4196f9d24d6544c9b`. Disk images were removed by the cleanup; logs and results stay.
+
+Not covered: real Rocky 10 hosts, bare metal, Secure Boot, ARM and GPU.
 
 Host checks: `make lint`, `go vet ./...` and `go test -race -cover ./...` passed; default Rocky `verify-base` passed.

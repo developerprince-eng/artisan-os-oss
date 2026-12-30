@@ -18,12 +18,16 @@ func TestKernelClusterScriptIsExperimentalAndIsolatedK6(t *testing.T) {
 		"tests/kvm/cluster/grow.sh",
 		"-snapshot",
 		"MIN_FREE_GB",
+		"ROLLOUT_REPO",
+		"ROCKY_RELEASE_REPOSITORY",
+		"sigstoreSigned",
+		"/etc/artisan/broker.json",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("tests/kvm/kernel-cluster.sh missing %q", want)
 		}
 	}
-	for _, forbidden := range []string{"publish.sh", "promote.sh", "cosign sign", "podman push", "down.sh", "--reset", "RESET=1"} {
+	for _, forbidden := range []string{"publish.sh", "promote.sh", "cosign sign", "podman push", "down.sh", "--reset", "RESET=1", "insecureAcceptAnything"} {
 		if strings.Contains(script, forbidden) {
 			t.Errorf("tests/kvm/kernel-cluster.sh must not use %q", forbidden)
 		}
@@ -39,16 +43,21 @@ func TestKernelClusterScriptRefusesUnsafeInputsK6(t *testing.T) {
 		t.Skip("shell contract tests run on Linux/WSL")
 	}
 	path := filepath.Join(repoRoot(t), "tests", "kvm", "kernel-cluster.sh")
+	goodDigest := "sha256:" + strings.Repeat("a", 64)
+	goodImg := "localhost/artisan/os-upstream@" + goodDigest
 	cases := []struct {
 		name string
 		env  []string
 		want string
 	}{
-		{"rocky flavor", []string{"KERNEL_FLAVOR=rocky", "IMAGE=localhost/artisan/os-upstream@sha256:" + strings.Repeat("a", 64)}, "KERNEL_FLAVOR=upstream only"},
+		{"rocky flavor", []string{"KERNEL_FLAVOR=rocky", "IMAGE=" + goodImg}, "KERNEL_FLAVOR=upstream only"},
 		{"unpinned image", []string{"KERNEL_FLAVOR=upstream", "IMAGE=localhost/artisan/os-upstream:latest"}, "digest-pinned"},
-		{"bad keep", []string{"KERNEL_FLAVOR=upstream", "IMAGE=localhost/artisan/os-upstream@sha256:" + strings.Repeat("a", 64), "KEEP_DISKS=2"}, "KEEP_DISKS"},
-		{"bad free space", []string{"KERNEL_FLAVOR=upstream", "IMAGE=localhost/artisan/os-upstream@sha256:" + strings.Repeat("a", 64), "MIN_FREE_GB=lots"}, "MIN_FREE_GB"},
-		{"lab on windows mount", []string{"KERNEL_FLAVOR=upstream", "IMAGE=localhost/artisan/os-upstream@sha256:" + strings.Repeat("a", 64), "LAB=/mnt/d/k6"}, "Linux filesystem"},
+		{"bad keep", []string{"KERNEL_FLAVOR=upstream", "IMAGE=" + goodImg, "KEEP_DISKS=2"}, "KEEP_DISKS"},
+		{"bad free space", []string{"KERNEL_FLAVOR=upstream", "IMAGE=" + goodImg, "MIN_FREE_GB=lots"}, "MIN_FREE_GB"},
+		{"lab on windows mount", []string{"KERNEL_FLAVOR=upstream", "IMAGE=" + goodImg, "LAB=/mnt/d/k6"}, "Linux filesystem"},
+		{"rocky rollout repo", []string{"KERNEL_FLAVOR=upstream", "IMAGE=" + goodImg, "ROLLOUT_REPO=host18.example.internal/artisan/os"}, "Rocky release repository"},
+		{"bad rollout digest", []string{"KERNEL_FLAVOR=upstream", "IMAGE=" + goodImg, "ROLLOUT_DIGEST=notadigest"}, "ROLLOUT_DIGEST"},
+		{"missing lab ca", []string{"KERNEL_FLAVOR=upstream", "IMAGE=" + goodImg, "ROLLOUT_DIGEST=" + goodDigest, "LAB_CA_FILE=/nonexistent/ca.crt"}, "LAB_CA_FILE"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
