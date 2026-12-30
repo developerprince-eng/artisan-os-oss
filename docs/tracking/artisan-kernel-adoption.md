@@ -21,7 +21,7 @@ In progress, Passed, Failed, Blocked.
 | K1 | Verified upstream source and build config | K0 | Passed | Passed |
 | K2 | Kernel RPM packaging and reproducible inputs | K1 | Passed | Passed: full -ba build produced the four binary RPMs, SRPM, repodata and provenance (unsigned, dev only) |
 | K3 | Experimental bootc image integration | K2 | Passed | Passed: upstream base and OS image composed, verify-base, bootc lint and in-image checks passed (WSL artisan-lab; no boot test, that is K5) |
-| K4 | Security, provenance and CI isolation | K2, K3 | Not started | Not started |
+| K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: unit/contract/ShellCheck/zstd base lint passed; live syft/grype scan deferred (tools not installed in WSL artisan-lab) |
 | K5 | Single-VM installation and boot | K3, K4 | Not started | Not started |
 | K6 | Three-node Hive lifecycle and failure tests | K5 | Not started | Not started |
 | K7 | Benchmarks and vulnerability delta | K5, K6 | Not started | Not started |
@@ -378,3 +378,44 @@ Results:
 - Default Rocky path: `go test ./...` exit 0 (all packages ok), `go vet ./...` ok; `KERNEL_FLAVOR=rocky scripts/verify-base.sh` against `localhost/artisan/rocky-bootc@sha256:07763d627c731043345e57975e6c0a1debcd2190dd679f2a3320917f2bd620c6` exit 0, ``ase verified`. `image/base/artisan-base.yaml` and `image/base/Containerfile` unchanged.
 - Not covered here: no boot, install, ARM, GPU or Secure `oot evidence. Signing is not done (development only). K4 not started.
 
+## K4 — Security, provenance and CI isolation
+
+Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11` with the approved `zstd` upstream base manifest fix. No production keys, registries, tags, publishing, or promotion touched.
+
+### Implemented
+
+- **Upstream base `zstd` fix (`image/base/artisan-base-upstream.yaml`):** added `zstd` under `packages:` (upstream manifest only; `image/base/artisan-base.yaml` unchanged).
+- **Repository & trust isolation (`scripts/lib.sh`, `scripts/build-image.sh`, `security/keys-upstream/README.md`):**
+  - `lib.sh` captures default Rocky `ROCKY_BASE_REPOSITORY` and `ROCKY_RELEASE_REPOSITORY` and fails closed if `KERNEL_FLAVOR=upstream` attempts to target either Rocky repository.
+  - `build-image.sh` defaults `KERNEL_FLAVOR=upstream` to `security/keys-upstream/` (empty in git) and refuses production `security/keys/`.
+- **Release, publishing & promotion isolation (`scripts/publish.sh`, `scripts/promote.sh`, `scripts/release-metadata.sh`, `manifests/release.schema.json`):**
+  - `publish.sh` unconditionally refuses `dist`, `gitlab`, `fetch`, and `github` when `KERNEL_FLAVOR=upstream`.
+  - `promote.sh` refuses promotion of upstream-flavor images (by `KERNEL_FLAVOR`, `release.json` `kernel_flavor`, or OCI label `io.artisan.os.kernel-flavor`) to `canary` or `stable`, refuses targeting `ROCKY_RELEASE_REPOSITORY`, and requires an isolated `UPSTREAM_COSIGN_PUBLIC_KEY` (never accepting production `COSIGN_PUBLIC_KEY`) for lab `dev`/`candidate` promotion.
+  - `release-metadata.sh` emits `channel: "dev"`, `kernel_flavor: "upstream"`, `kernel_source_sha256`, and `kernel_config_sha256` for upstream candidates (optional fields added to `manifests/release.schema.json`; Rocky metadata unchanged).
+- **Vulnerability gate & signing isolation (`scripts/sbom-scan-sign.sh`, `cmd/artisan-vulngate/main.go`, `security/vulnerability-exceptions-upstream.json`):**
+  - Added `-exceptions` flag to `cmd/artisan-vulngate` (defaulting to `security/vulnerability-exceptions.json` for Rocky).
+  - Created empty `security/vulnerability-exceptions-upstream.json` so zero Rocky kernel exceptions carry over to upstream 7.3.11 (ADR 0008).
+  - `sbom-scan-sign.sh scan` passes `security/vulnerability-exceptions-upstream.json` for upstream and fails closed if pointed at Rocky's `security/vulnerability-exceptions.json`.
+  - `sbom-scan-sign.sh sbom` supports local `podman:$ref` scanning for unpushed upstream images while keeping Rocky `registry:$ref` unchanged.
+  - `sbom-scan-sign.sh sign` refuses upstream signing by default, requires both `ALLOW_UPSTREAM_LAB_SIGN=1` and a separate `UPSTREAM_COSIGN_KEY` that does not match `COSIGN_KEY`.
+- **Opt-in manual CI job (`.gitlab-ci.yml`):** added `experimental-upstream-kernel` (`when: manual`, `allow_failure: true`, `KERNEL_FLAVOR: upstream`, `PUSH: "0"`, isolated `OUT: $CI_PROJECT_DIR/build/upstream-7.3.11`, never runs on tags or automatically on default branch, never calls `sign`, `publish`, or `promote`). All existing Rocky pipeline jobs remain unchanged.
+- **Build robustness (`scripts/build-rpms.sh`):** added `PODMAN_NETWORK` passthrough (`--network=`) matching `build-base.sh` and `build-image.sh`.
+- **Contract & unit tests (`internal/kernelcontract/k4_test.go`, `cmd/artisan-vulngate/main_test.go`):** negative isolation tests covering every guard above plus `zstd` manifest and `.gitlab-ci.yml` structure.
+
+### Validation results
+
+- `bash -n scripts/*.sh`: passed.
+- `make lint` (ShellCheck 0.11.0 installed in WSL `artisan-lab`): passed with 0 warnings.
+- `go vet ./...`: passed.
+- `go test -race -cover ./...`: all packages passed (`artisan-os/cmd/artisan-vulngate` 79.6% total, 100% on new `resolveExceptionsPath` / custom-exceptions path; all `internal/kernelcontract` K1–K4 tests passed).
+- **Upstream base recompose with `zstd`:**
+  - Digest: `localhost/artisan/rocky-bootc-upstream@sha256:2a9d47adff210ebb02e675d4cdd754362562e4429b6db1456d0ad6731b156834` (285 packages; includes `zstd-1.5.5-9.el10_3.1.x86_64`, `artisan-kernel-core-7.3.11-artisan.1.x86_64`, `artisan-kernel-modules-7.3.11-artisan.1.x86_64`).
+  - `verify-base.sh` (`KERNEL_FLAVOR=upstream`): passed.
+  - `bootc container lint`: `Checks passed: 14`, `Checks skipped: 1`, **0 warnings** (`zstd` runtime-deps warning resolved).
+- `release-metadata.sh` (`KERNEL_FLAVOR=upstream`) against `localhost/artisan/os-upstream@sha256:763eeb50e05c42a23575a784b2ee65c143fbea50355a30b52c866f9e028bd757`: passed (`channel: "dev"`, `kernel_flavor: "upstream"`, pinned source & config SHA-256 recorded).
+- **Default Rocky path check:** `KERNEL_FLAVOR=rocky BASE_IMAGE=localhost/artisan/rocky-bootc@sha256:07763d627c731043345e57975e6c0a1debcd2190dd679f2a3320917f2bd620c6 bash scripts/verify-base.sh` passed (`Base verified`). `image/base/artisan-base.yaml` and `image/base/Containerfile` untouched.
+
+### Deferred / Not covered in K4
+
+- **Live `syft` / `grype` SBOM and vulnerability scan of the upstream image:** `syft`, `grype`, and `cosign` are not installed in WSL `artisan-lab`. The isolated scanning path, empty upstream exceptions file, and negative isolation guards are implemented and tested; live scan evidence is deferred until `syft`/`grype` are installed or executed in CI / K7.
+- **No signing, pushing, merging, boot, ARM, GPU, or Secure Boot evidence.** K5 not started.
