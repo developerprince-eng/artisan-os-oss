@@ -69,6 +69,45 @@ func TestKernelManifestK1Contract(t *testing.T) {
 	}
 }
 
+// TestKernelSpecDevelMakefilePlacement guards the artisan-kernel-devel layout:
+// arch/x86/Makefile must be installed under usr/src/kernels/<kver>/arch/x86/,
+// never into usr/src/kernels/<kver>/ where it collides with the top-level
+// Makefile and aborts %install ("cp: will not overwrite just-created ...").
+func TestKernelSpecDevelMakefilePlacement(t *testing.T) {
+	root := repoRoot(t)
+	specBytes, err := os.ReadFile(filepath.Join(root, "rpm", "artisan-kernel.spec"))
+	if err != nil {
+		t.Fatalf("read artisan-kernel.spec: %v", err)
+	}
+	develRoot := "%{buildroot}/usr/src/kernels/%{kver}/"
+	sawArchMakefile := false
+	for _, line := range strings.Split(string(specBytes), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[0] != "cp" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		dest := fields[len(fields)-1]
+		srcs := fields[2 : len(fields)-1]
+		has := func(want string) bool {
+			for _, s := range srcs {
+				if s == want {
+					return true
+				}
+			}
+			return false
+		}
+		if dest == develRoot && has("arch/x86/Makefile") {
+			t.Errorf("arch/x86/Makefile is copied into %s, colliding with the top-level Makefile: %s", dest, line)
+		}
+		if dest == develRoot+"arch/x86/" && has("arch/x86/Makefile") {
+			sawArchMakefile = true
+		}
+	}
+	if !sawArchMakefile {
+		t.Errorf("artisan-kernel.spec does not install arch/x86/Makefile into %sarch/x86/", develRoot)
+	}
+}
+
 func TestKernelSpecAndIsolationK2Contract(t *testing.T) {
 	root := repoRoot(t)
 

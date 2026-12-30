@@ -94,9 +94,11 @@ install -m0644 .config "$moddir/config"
 rm -f "$moddir/build" "$moddir/source"
 depmod -b %{buildroot}/usr -F System.map %{kver}
 # Minimal kbuild metadata for artisan-kernel-devel
-cp -a Makefile Module.symvers .config include arch/x86/Makefile %{buildroot}/usr/src/kernels/%{kver}/
+cp -a Makefile Module.symvers .config include %{buildroot}/usr/src/kernels/%{kver}/
 install -d -m0755 %{buildroot}/usr/src/kernels/%{kver}/arch/x86
-cp -a arch/x86/include %{buildroot}/usr/src/kernels/%{kver}/arch/x86/
+# arch/x86/Makefile must land in arch/x86/, not beside the top-level Makefile
+# (cp refuses to overwrite the just-created Makefile with it).
+cp -a arch/x86/Makefile arch/x86/include %{buildroot}/usr/src/kernels/%{kver}/arch/x86/
 ln -s /usr/src/kernels/%{kver} "$moddir/build"
 
 %posttrans modules
