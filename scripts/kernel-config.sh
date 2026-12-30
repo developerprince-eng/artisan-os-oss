@@ -26,6 +26,13 @@ if grep -Eq '^CONFIG_MODULE_SIG_KEY=".+"' "$config_file"; then
   die "CONFIG_MODULE_SIG_KEY must be empty in $config_file (no hardcoded private key path)"
 fi
 
+# Rocky's config embeds SBAT metadata from a distribution file (kernel.sbat)
+# that upstream Linux does not ship. A non-empty path fails the bzImage link
+# ("No rule to make target 'kernel.sbat'"). Upstream defines no SBAT policy.
+if grep -Eq '^CONFIG_EFI_SBAT_FILE=".+"' "$config_file"; then
+  die "CONFIG_EFI_SBAT_FILE must be empty in $config_file (upstream ships no SBAT file)"
+fi
+
 checked=0
 failed=0
 
