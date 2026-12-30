@@ -220,3 +220,23 @@ func TestUpstreamComposeReplacesRecipeKernelRequestK3(t *testing.T) {
 		t.Error("default Rocky image/base/Containerfile must not replace the recipe kernel manifest")
 	}
 }
+
+// Regression: dracut in the upstream compose postprocess failed with
+// "Invalid tmpdir '/var/tmp'" because the compose root has no /var/tmp.
+// The manifest must create it before invoking dracut.
+func TestUpstreamManifestCreatesDracutTmpdirK3(t *testing.T) {
+	root := repoRoot(t)
+	b, err := os.ReadFile(filepath.Join(root, "image", "base", "artisan-base-upstream.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	mk := strings.Index(s, "install -d -m 1777 /var/tmp")
+	dr := strings.Index(s, "dracut --no-hostonly")
+	if mk < 0 {
+		t.Fatal("image/base/artisan-base-upstream.yaml does not create /var/tmp before dracut")
+	}
+	if dr < 0 || mk > dr {
+		t.Error("/var/tmp must be created before dracut runs")
+	}
+}

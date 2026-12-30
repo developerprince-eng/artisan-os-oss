@@ -55,6 +55,9 @@ postprocess:
     kver="$(basename "${mods[0]}")"
     test -f "/usr/lib/modules/${kver}/vmlinuz"
     depmod -a "${kver}"
+    # The compose root has no /var/tmp yet (normally created by tmpfiles at boot);
+    # dracut aborts with "Invalid tmpdir" without it.
+    install -d -m 1777 /var/tmp
     if [ ! -s "/usr/lib/modules/${kver}/initramfs.img" ]; then
       DRACUT_NO_XATTR=1 dracut --no-hostonly --force --kver "${kver}" "/usr/lib/modules/${kver}/initramfs.img"
     fi
