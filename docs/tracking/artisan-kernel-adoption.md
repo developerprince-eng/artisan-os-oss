@@ -21,7 +21,7 @@ In progress, Passed, Failed, Blocked.
 | K1 | Verified upstream source and build config | K0 | Passed | Passed |
 | K2 | Kernel RPM packaging and reproducible inputs | K1 | Passed | Passed: full -ba build produced the four binary RPMs, SRPM, repodata and provenance (unsigned, dev only) |
 | K3 | Experimental bootc image integration | K2 | Passed | Passed: upstream base and OS image composed, verify-base, bootc lint and in-image checks passed (WSL artisan-lab; no boot test, that is K5) |
-| K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: unit/contract/ShellCheck/zstd base lint passed; live syft/grype scan deferred (tools not installed in WSL artisan-lab) |
+| K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: isolation tests, ShellCheck and zstd base lint passed; live upstream scan ran and the vulnerability gate FAILED (67 open High or Critical findings, none excused) |
 | K5 | Single-VM installation and boot | K3, K4 | Not started | Not started |
 | K6 | Three-node Hive lifecycle and failure tests | K5 | Not started | Not started |
 | K7 | Benchmarks and vulnerability delta | K5, K6 | Not started | Not started |
@@ -419,3 +419,25 @@ Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-ker
 
 - **Live `syft` / `grype` SBOM and vulnerability scan of the upstream image:** `syft`, `grype`, and `cosign` are not installed in WSL `artisan-lab`. The isolated scanning path, empty upstream exceptions file, and negative isolation guards are implemented and tested; live scan evidence is deferred until `syft`/`grype` are installed or executed in CI / K7.
 - **No signing, pushing, merging, boot, ARM, GPU, or Secure Boot evidence.** K5 not started.
+
+### K4 follow-up — vulngate coverage and live upstream scan (2026-12-30, CAT)
+
+- `cmd/artisan-vulngate` coverage: 79.6% before, 98.2% after (`go test -race -cover`). `main` now delegates to a testable `cli` that returns the same exit codes (0 pass, 1 gate failed, 2 usage or input error); flags, defaults and messages are unchanged. New tests cover missing and invalid exceptions, missing and empty kernel module lists, an undecodable report, unwritable proposal and summary paths, Critical, known-exploited, "why" and unused-exception output, and the CLI exit codes including `-exceptions`. `main` itself stays at 0% because it calls `os.Exit`.
+- Tools in WSL `artisan-lab` (dev environment only):
+  - syft 1.58.0, official release `syft_1.58.0_linux_amd64.tar.gz`, SHA-256 `8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8` matches the published `syft_1.58.0_checksums.txt`; installed to `/usr/local/bin/syft`.
+  - cosign v3.1.7, official release `cosign-linux-amd64`, SHA-256 `51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe` matches the published `cosign_checksums.txt`; installed to `/usr/local/bin/cosign`. `cosign version` reports v3.1.7. Nothing was signed.
+  - grype 0.124.0-2.fc44 from the Fedora 44 updates repository via dnf; `rpm -V grype` clean. Database updated: schema v6.1.11, built 2026-12-30 08:20 CAT.
+- Rebuilt the upstream OS image on the zstd base `sha256:2a9d47adff210ebb02e675d4cdd754362562e4429b6db1456d0ad6731b156834`: `localhost/artisan/os-upstream@sha256:d721d76702026dcf7da2ff110c5ef546a291479587e60294f5b39ef58d2b837d`, local only, `bootc container lint` 14 passed, 1 skipped. This moved the `0.2.0-upstream-k7.3.11-candidate` tag off the K3 image `sha256:763eeb50e05c42a23575a784b2ee65c143fbea50355a30b52c866f9e028bd757`, which stayed in local storage untagged; it was given the local tag `localhost/artisan/os-upstream:k3-763eeb50` so its digest reference resolves.
+- Live scan path notes: syft's `podman:` source needs the Podman API socket, so `podman.socket` was started in WSL. The untagged 763e image could not be resolved by `localhost/artisan/os-upstream@sha256:763e...`; its SBOM was made with `SBOM_SOURCE=podman:<image id>`, and the scan's module listing ran after the local tag was added.
+- Results, both images, upstream exceptions file (`security/vulnerability-exceptions-upstream.json`, empty):
+
+| Image | SPDX packages | RPM artifacts | SBOM digest | Matches (all severities) | Critical | High | Gate |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `763eeb50...` (K3) | 3553 | 334 | `sha256:a2193c86e1fc0439b3a2e32812bc68bda6001269352ddf777e3581c1103f8926` | 1152 | 2 | 78 | FAILED: 67 open High or Critical |
+| `d721d767...` (zstd base) | 3553 | 334 | `sha256:dcd2cbe29feed15206a3d524d585db4280e88bf484a398395dfb86cdb817e431` | 1152 | 2 | 78 | FAILED: 67 open High or Critical |
+
+  The two gate reports are identical apart from the header. No finding was excused.
+- Critical: `GHSA-6gx8-r37x-4vw8` (grpc-gateway v1.16.0 in `/usr/bin/etcd`) and `CVE-2026-144304` (python3-pip-wheel), both with no fix published.
+- Kernel: the SBOM lists `artisan-kernel-core` and `artisan-kernel-modules` 7.3.11-artisan.1 and `linux-kernel` 7.3.11-artisan.1.x86_64, and grype reported 0 matches against any kernel artifact. That is not evidence the kernel is free of vulnerabilities; matching for the custom kernel package needs separate review (K7).
+- Largest High groups with no fix published: qemu-kvm (11), aardvark-dns (6), skopeo (5). Fixable High findings include Go modules in skopeo, podman and podraft-daemon, and libcap `CVE-2026-4878`.
+- No exceptions were added and the gate was not weakened. Nothing signed, pushed or merged. K5 not started.
