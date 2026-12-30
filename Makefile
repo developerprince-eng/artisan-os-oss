@@ -6,7 +6,7 @@ GO ?= go
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BINARIES := artisan-bootstrap artisan-host-broker artisan-os-agent
 
-.PHONY: all build test vet lint coverage base-image verify-base rpm kernel-source kernel-config kernel-rpm os-image sbom scan sign qcow2 installer metadata test-disks test-kvm test-kernel-boot dist publish-gitlab publish-github promote clean
+.PHONY: all build test vet lint coverage base-image verify-base rpm kernel-source kernel-config kernel-rpm os-image sbom scan sign qcow2 installer metadata test-disks test-kvm test-kernel-boot test-kernel-cluster dist publish-gitlab publish-github promote clean
 
 all: test build
 
@@ -83,6 +83,9 @@ test-kvm:             ## Boot, enroll, upgrade and roll back real VMs
 
 test-kernel-boot:      ## Experimental upstream-kernel boot test in disposable QEMU guests (KERNEL_FLAVOR=upstream IMAGE=...@sha256:...)
 	bash tests/kvm/kernel-boot.sh
+
+test-kernel-cluster:   ## Experimental upstream-kernel three-node Hive lifecycle and failure test (KERNEL_FLAVOR=upstream IMAGE=...@sha256:...)
+	bash tests/kvm/kernel-cluster.sh
 
 promote:              ## Promote the tested digest (CHANNEL=canary|stable) without rebuilding
 	bash scripts/promote.sh $(CHANNEL)

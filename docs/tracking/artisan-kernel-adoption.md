@@ -23,7 +23,7 @@ In progress, Passed, Failed, Blocked.
 | K3 | Experimental bootc image integration | K2 | Passed | Passed: upstream base and OS image composed, verify-base, bootc lint and in-image checks passed (WSL artisan-lab; no boot test, that is K5) |
 | K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: isolation tests, ShellCheck and zstd base lint passed; live upstream scan ran and the vulnerability gate FAILED (67 open High or Critical findings, none excused) |
 | K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS boot theme failure fixed afterwards, see the boot theme fix section |
-| K6 | Three-node Hive lifecycle and failure tests | K5 | Not started | Blocked: no restorable lab baseline (K0), and no K6 acceptance criteria are recorded in this tracker or ADR 0008 |
+| K6 | Three-node Hive lifecycle and failure tests | K5 | Passed | Passed in the WSL QEMU/KVM lab: three-node lifecycle and failure checks 68/68, kernel and SELinux checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate). OS rollout lifecycle blocked: experimental images are unsigned |
 | K7 | Benchmarks and vulnerability delta | K5, K6 | Not started | Not started |
 | K8 | Soak, hardware validation and promotion decision | K6, K7 | Not started | Not started |
 
@@ -568,3 +568,68 @@ Status: **Blocked**, not implemented. K7 not started.
 - K0 recorded that no restorable lab baseline (image archive, VM backup, etcd snapshot or verified restore) exists, and said to save and verify one before rollout tests and to pause rollout work until a known-good baseline boots. That baseline is still missing.
 - The repository has `tests/kvm/cluster/grow.sh` (three control-plane nodes plus a worker, with node power loss), written for the Rocky images. Whether K6 means running it, or an upstream-specific variant, against the upstream image is not stated.
 - Requirement to unblock: the K6 acceptance criteria from the plan, and a saved and verified restorable lab baseline.
+
+## K6 - specification, baseline and results
+
+Run on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11`. **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.** Nothing signed, pushed, merged, tagged, published or promoted. K7 not started. The podman-hive checkout was only read.
+
+### Specification used
+
+The owner pointed to the Artisan Hive project for the three-node cluster specification. Files read in `D:\DeveloperPrince\golang\developerprince-podman-hive` (WSL `/mnt/d/DeveloperPrince/golang/developerprince-podman-hive`):
+
+- `test/artisan-os-lab/README.md`: three disposable Artisan OS KVM guests that run Hive as a three-node cluster, created with the OS commands `artisan-bootstrap create-cluster` and `add-node`. Its `check.sh` checks: etcd members vote; each node runs Artisan OS with SELinux enforcing; booted the bootc image read-only; services run; no failed units; Ready through its own API; OS health gates; gateway answers. It says OS rollouts are not covered there, because the guests run an unsigned image and the node broker accepts only signed images from the release repository.
+- `test/rocky10-lab/README.md` and `docs/local-rocky-vm.md`: the three-node Hive lab on ordinary Rocky Linux 10 guests (three-member etcd with mutual TLS).
+- In artisan-os, `docs/adr/0004-cluster-creation.md` sections 6 and 7 and `tests/kvm/cluster/grow.sh`: growth to three control-plane nodes, a refused token, a power cut while joining, and loss of the first node while the cluster keeps quorum.
+
+### Derived K6 acceptance criteria
+
+1. Node 1 creates the cluster with `artisan-bootstrap create-cluster` and is Ready.
+2. A worker joins from a join file and is Ready; it uses the only etcd; Hive stores a secret, accepts a deployment, and the container runs.
+3. The cluster grows to three control-plane nodes: two voters are announced as a risk, the peer port opens, the second node votes, runs its services, is Ready, passes health gates, uses its own etcd member, receives no join file or authority key, and keeps its keys private.
+4. A refused enrollment token quarantines the third node before it touches etcd; a power cut while it is an unstarted learner does not stop it finishing the join; all three members are healthy voters.
+5. Every node learns the three Hive endpoints, and the worker's existing container is not touched.
+6. Failure: with node 1 powered off, etcd keeps quorum, Hive accepts writes and deployments, the worker starts a container within 300 s, the earlier container keeps running, Hive marks node 1 gone, and the other nodes' OS agents keep reporting and stay Ready.
+7. The worker reboots while node 1 is off and comes back Ready with its containers and secrets.
+8. Node 1 comes back healthy and Ready, etcd has the same three voters and is healthy, and no node has failed units.
+9. The guests run the upstream kernel `7.3.11-artisan.1.x86_64` from the candidate image, with SELinux enforcing and no AVC denials.
+10. OS rollout lifecycle on the three-node cluster (upgrade and rollback through Hive).
+
+### Restorable lab baseline (K0 prerequisite)
+
+Created additively under `/var/tmp/artisan-kernel-7.3.11/k6-baseline/`; no existing lab was changed, started or stopped, and no lab script was run.
+
+- `artisan-os-lab/`: copy of the stopped three-node Artisan OS lab `/var/tmp/artisan-os-lab`. All 43 files were hashed before and after the copy and matched (manifest SHA-256 `43560f00d5761733294c748fcfa7496d350c5f8407ae9b95060f55da5c520733`). The copied node overlays had their backing file pointed at the copied `base.raw` (`qemu-img rebase -u`, copy only).
+- `artisan-os-lab-base.raw`: separate copy of the lab base disk, SHA-256 `02770127697f6480dbdc24318d727ce00e2cd968ece695dbe3dd3bf502e6adf6`, identical to the source.
+- `baseline.txt`: image tags and digests and free space. `files-*.txt` and `small-files.sha256`: inventory of the other lab directories.
+- The copy was not booted, so it is a verified file copy, not a verified boot of the restored lab. It holds that lab's lab-only keys (mode 0700).
+- Free space on C: before and after: about 126 GiB.
+
+### Implementation
+
+- `tests/kvm/kernel-cluster.sh` and `make test-kernel-cluster`: refuses the Rocky flavor, unpinned images, images not labeled upstream, a LAB on `/mnt`, and low free space; runs `tests/kvm/cluster/grow.sh` unchanged against the pinned image; then boots node 1 again as a snapshot and checks the kernel, SELinux, AVC denials and booted digest; deletes its disk images at the end unless `KEEP_DISKS=1`.
+- `internal/kernelcontract/k6_test.go`: isolation checks and refusal checks.
+
+### Results
+
+Image: `localhost/artisan/os-upstream@sha256:5c1489f0da4187dafad900a36291aca5d19ac65bb5bd941e1e44367992e0aa40`.
+
+First run, `grow.sh` directly, 22:50-22:58, `LAB=/var/tmp/artisan-kernel-7.3.11/k6-grow`: exit 0, 68 PASS, 0 FAIL. Installed base disk SHA-256 `202dfdc81eb7edfa3a2e86c51f5f352f71615a59c0bab240c7161bb32d7f3ae1`. Node 1 was booted again afterwards as a snapshot: `uname -r` `7.3.11-artisan.1.x86_64`, SELinux Enforcing, booted digest `sha256:5c1489f0...`, 0 AVC denials. Its disk images were deleted after hashing (`deleted-disk-images.sha256`); logs and results stay.
+
+Second run, `make test-kernel-cluster`, 23:03-23:13, `LAB=/var/tmp/artisan-kernel-7.3.11/k6-cluster`: `DONE failures=0`, exit 0. grow.sh exit 0, 68 PASS, 0 FAIL. Node 1 reachable, upstream kernel, SELinux enforcing, no AVC denials, booted the upstream image: all PASS. Node 1 system state at that check was `starting`, because nodes 2-4 were off and the cluster had no quorum; that is expected for this check. Base disk SHA-256 `f2b7987a8c443cb968498bedc4561b8f0b2ccf6b496440e1feaf18b1a8a7bf55`. grow results SHA-256 `91e8a220336761b3cc7b13067792fdb3df5f82ef7f418365935d97cf06471409`. Disk images removed by the cleanup.
+
+| Criterion | Result |
+| --- | --- |
+| 1 Cluster created, node 1 Ready | Passed |
+| 2 Worker joins, secret, deployment, container | Passed |
+| 3 Second control-plane node joins | Passed |
+| 4 Refused token, power cut while joining, three healthy voters | Passed |
+| 5 Nodes learn three Hive endpoints | Passed |
+| 6 Node 1 power loss, quorum kept | Passed |
+| 7 Worker reboot while node 1 is off | Passed |
+| 8 Node 1 returns, no failed units | Passed |
+| 9 Upstream kernel, SELinux enforcing, no AVC | Passed |
+| 10 OS rollout lifecycle through Hive | Blocked: experimental upstream images are unsigned, and the node broker accepts only signed images from the release repository; signing with production keys is not allowed. Needs lab-only signing and registry set up for this, which is a separate decision |
+
+Not covered: real Rocky 10 hosts, bare metal, Secure Boot, ARM and GPU. BIOS firmware was not used for the cluster guests (grow.sh boots UEFI).
+
+Host checks: `make lint`, `go vet ./...` and `go test -race -cover ./...` passed; default Rocky `verify-base` passed.
