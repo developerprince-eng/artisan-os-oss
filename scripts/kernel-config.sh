@@ -22,8 +22,12 @@ req_file="${KERNEL_REQUIRED_SYMBOLS_PATH:-$ROOT/$KERNEL_REQUIRED_SYMBOLS_FILE}"
 if grep -Eq '^CONFIG_SYSTEM_TRUSTED_KEYS=".+"' "$config_file"; then
   die "CONFIG_SYSTEM_TRUSTED_KEYS must be empty in $config_file (no vendor key paths)"
 fi
-if grep -Eq '^CONFIG_MODULE_SIG_KEY=".+"' "$config_file"; then
-  die "CONFIG_MODULE_SIG_KEY must be empty in $config_file (no hardcoded private key path)"
+# certs/signing_key.pem is the upstream default: the build generates an
+# ephemeral key there. An empty value makes modules_install call sign-file
+# with "./" and fail. Any other path may point at a private key.
+sig_key="$(grep -E '^CONFIG_MODULE_SIG_KEY=' "$config_file" | cut -d= -f2- | tr -d '"')"
+if [[ -n "$sig_key" && "$sig_key" != "certs/signing_key.pem" ]]; then
+  die "CONFIG_MODULE_SIG_KEY=$sig_key in $config_file is not the generated certs/signing_key.pem"
 fi
 
 # Rocky's config embeds SBAT metadata from a distribution file (kernel.sbat)
