@@ -131,6 +131,11 @@ echo "default_route=$(ip route show default)"
 echo "cmdline=$(cat /proc/cmdline)"
 echo "tainted=$(cat /proc/sys/kernel/tainted)"
 echo "firmware=$([[ -d /sys/firmware/efi ]] && echo uefi || echo bios)"
+echo "boot_theme_unit=$(systemctl show -p Result --value artisan-boot-theme.service)"
+echo "boot_theme_active=$(systemctl show -p ActiveState --value artisan-boot-theme.service)"
+echo "boot_theme_file=$([[ -f /boot/grub2/themes/artisan/theme.txt ]] && echo present || echo absent)"
+echo "boot_theme_matches=$(diff -rq /usr/share/artisan/grub-theme /boot/grub2/themes/artisan >/dev/null 2>&1 && echo yes || echo no)"
+echo "boot_mounts=$(findmnt -n -o FSTYPE,OPTIONS --target /boot/grub2 | tr '\n' '|')"
 echo "secure_boot=$(bootctl status --no-pager 2>/dev/null | awk -F: '/Secure Boot/ {gsub(/^ +/, "", $2); print $2}')"
 echo "os_release=$(. /etc/os-release; echo "$PRETTY_NAME")"
 echo "dmesg_err_begin"; dmesg --level=emerg,alert,crit,err; echo "dmesg_err_end"
@@ -188,6 +193,10 @@ for fw in $FIRMWARE; do
   check "$fw cgroups v2" "$(field "$fw" cgroup)" '^cgroup2fs$'
   check "$fw network default route" "$(field "$fw" default_route)" '^default via '
   check "$fw kernel taint" "$(field "$fw" tainted)" '^0$'
+  check "$fw artisan-boot-theme.service succeeded" "$(field "$fw" boot_theme_unit)" '^success$'
+  check "$fw boot menu theme installed in /boot/grub2/themes/artisan" "$(field "$fw" boot_theme_file)" '^present$'
+  check "$fw installed boot menu theme matches the image" "$(field "$fw" boot_theme_matches)" '^yes$'
+  note "INFO $fw boot theme unit active state: $(field "$fw" boot_theme_active); mounts at /boot/grub2: $(field "$fw" boot_mounts)"
   failed="$(sed -n '/^failed_units_begin$/,/^failed_units_end$/p' "$LAB/$fw-checks.txt" | grep -v '^failed_units_')"
   note "INFO $fw system state: $(field "$fw" system_state); failed units: ${failed:-none}"
   note "INFO $fw rollback deployment: $(field "$fw" rollback_digest); Secure Boot: $(field "$fw" secure_boot) (not tested)"

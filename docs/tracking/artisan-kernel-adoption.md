@@ -22,8 +22,8 @@ In progress, Passed, Failed, Blocked.
 | K2 | Kernel RPM packaging and reproducible inputs | K1 | Passed | Passed: full -ba build produced the four binary RPMs, SRPM, repodata and provenance (unsigned, dev only) |
 | K3 | Experimental bootc image integration | K2 | Passed | Passed: upstream base and OS image composed, verify-base, bootc lint and in-image checks passed (WSL artisan-lab; no boot test, that is K5) |
 | K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: isolation tests, ShellCheck and zstd base lint passed; live upstream scan ran and the vulnerability gate FAILED (67 open High or Critical findings, none excused) |
-| K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS artisan-boot-theme.service fails on read-only /boot |
-| K6 | Three-node Hive lifecycle and failure tests | K5 | Not started | Not started |
+| K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS boot theme failure fixed afterwards, see the boot theme fix section |
+| K6 | Three-node Hive lifecycle and failure tests | K5 | Not started | Blocked: no restorable lab baseline (K0), and no K6 acceptance criteria are recorded in this tracker or ADR 0008 |
 | K7 | Benchmarks and vulnerability delta | K5, K6 | Not started | Not started |
 | K8 | Soak, hardware validation and promotion decision | K6, K7 | Not started | Not started |
 
@@ -512,3 +512,59 @@ Result: `DONE failures=0`, exit 0. Log: `/var/tmp/artisan-kernel-7.3.11/k5/run-f
 - Secure Boot, ARM (aarch64) and GPU: not tested, no evidence.
 - Rollback: not tested; the fresh install has no rollback deployment.
 - The upstream vulnerability gate still fails (K4 follow-up); K5 does not change it.
+
+## BIOS boot theme fix
+
+Run on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11`. **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.** Nothing signed, pushed, merged, tagged, published or promoted.
+
+### Root cause
+
+`artisan-boot-theme.service` runs `/usr/libexec/artisan/artisan-boot-theme`, which copies `/usr/share/artisan/grub-theme` to `/boot/grub2/themes/artisan`. On bootc, `/boot` is mounted read-only, so the script remounts it read-write inside the unit's private mount namespace (`PrivateMounts=yes`). It decided whether to remount from `findmnt -no OPTIONS --target /boot/grub2`.
+
+On BIOS boots `/boot` sits under a systemd automount. `findmnt` then prints two lines: the automount first (`rw,...`), then the read-only ext4 bind mount of `/boot` (`ro,relatime,seclabel`). The old check compared the whole multi-line output, which starts with `,rw,`, so it treated `/boot` as writable, skipped the remount, and `mkdir -p /boot/grub2/themes` failed with `Read-only file system`. On UEFI there is no automount on `/boot`, `findmnt` prints only the read-only line, and the theme installed. Diagnostic logs: `/var/tmp/artisan-kernel-7.3.11/theme-diag/`.
+
+### Fix
+
+The script now reads the last `findmnt` line, which is the mount that actually holds `/boot`, for both the options and the remount target. The unit is unchanged and keeps `PrivateMounts=yes`, so the read-write remount stays inside the unit's namespace and `/boot` is not left writable. SELinux policy is unchanged; both guests reported Enforcing and no AVC denials.
+
+The unit and script are shared by both kernel flavors, so the same fix applies to the default Rocky flavor. No other Rocky behavior, manifest, or build input changed. The Rocky flavor was not booted in this run; default Rocky `verify-base` passed.
+
+### Tests
+
+- `internal/kernelcontract/boottheme_test.go`: the script reads the last `findmnt` line and the unit keeps `PrivateMounts=yes`; the real script installs the theme on a read-only `/boot` inside `unshare -m` and does not copy again when unchanged; the BIOS stacked `findmnt` output is classified read-only by the last line and writable by the old whole-output check. The mount test skips where `unshare` is not permitted.
+- `tests/kvm/kernel-boot.sh` now checks, for each firmware, that `artisan-boot-theme.service` result is `success`, that `/boot/grub2/themes/artisan/theme.txt` exists, and that the installed theme matches the image.
+
+### Build
+
+- The RPM build container installs only `rpm-build systemd-rpm-macros golang git-core`. Its `%check` (`go test ./...`) failed on existing K4/K5 contract tests that need `jq`, `podman`, `skopeo` and `qemu-system-x86_64`, which that container does not have, and on the new mount test because `unshare` is not permitted there. Those RPMs were last built at 09:54, before the K4 tests were added. The `artisan-os` RPM for this image was therefore built with `rpmbuild --nocheck` from the same staged sources; the full test suite was run on the WSL host instead. The build script was not changed.
+- The build used `ALLOW_DIRTY=1`, so the RPM records source revision `079857c-dirty` (the fix was not yet committed).
+- Image: `localhost/artisan/os-upstream@sha256:5c1489f0da4187dafad900a36291aca5d19ac65bb5bd941e1e44367992e0aa40`, local only, `bootc container lint` 14 passed, 1 skipped. The image contains the fixed script. Building it moved the local tag `0.2.0-upstream-k7.3.11-candidate` off the K5 image `sha256:d721d76702026dcf7da2ff110c5ef546a291479587e60294f5b39ef58d2b837d`, which stayed in local storage untagged; it was given the local tag `localhost/artisan/os-upstream:k5-d721d767` so the K5 contract test can still resolve it.
+
+### Boot test (`make test-kernel-boot`, 19:28-19:30, `LAB=/var/tmp/artisan-kernel-7.3.11/theme-boot`)
+
+Result: `DONE failures=0`, exit 0.
+
+| Check | UEFI (OVMF, Secure Boot off) | BIOS (SeaBIOS) |
+| --- | --- | --- |
+| Kernel | `7.3.11-artisan.1.x86_64` | `7.3.11-artisan.1.x86_64` |
+| SELinux | Enforcing, no AVC denials | Enforcing, no AVC denials |
+| `artisan-boot-theme.service` | success | success |
+| `/boot/grub2/themes/artisan` | present, matches the image | present, matches the image |
+| Mounts at `/boot/grub2` | `ext4 ro` | `autofs rw` over `ext4 ro` |
+| `systemctl is-system-running` | running | running |
+| Failed units | none | none |
+
+`artisan-bootstrap.service` exits 1 on both guests because the guest is not enrolled (`hive_url is not configured`). It is the expected unenrolled first-boot behavior and is not listed by `systemctl --failed`; the system state is `running`.
+
+Installed disk: `disk.raw` SHA-256 `c708afcd8d4c3920e2bb74ec18f6408ae9a825fdfdc0d34bf9eb93ead2df7423`; `disk.qcow2` SHA-256 `5bc0863dacb3d43461caa16091635207f41d072e00c60744c027e10cbb662854`. The disk images were removed by the cleanup. Serial consoles: `uefi.console` SHA-256 `f6d6247edcdb367950aedc9da659d3c17a6a455a30619bfe61b096c0580cc8c5`, `bios.console` SHA-256 `1f0bef57d70ab22b3fcc4274e1d5e909f6087a202f13544413d54dbacac87d22`.
+
+Host checks: `make lint` passed, `go vet ./...` passed, `go test -race -cover ./...` passed, default Rocky `verify-base` passed (`localhost/artisan/rocky-bootc@sha256:07763d627c731043345e57975e6c0a1debcd2190dd679f2a3320917f2bd620c6`, signature not verified because `BASE_SIGNING_KEY` is unset).
+
+## K6 - Three-node Hive lifecycle and failure tests
+
+Status: **Blocked**, not implemented. K7 not started.
+
+- This tracker names K6 only as "Three-node Hive lifecycle and failure tests" (depends on K5). Neither this tracker nor ADR 0008 records K6 acceptance criteria, and the original plan document "Artisan OS - Linux 7.3.11 kernel adoption" is not in the repository. Implementing K6 without those criteria would mean inventing its scope.
+- K0 recorded that no restorable lab baseline (image archive, VM backup, etcd snapshot or verified restore) exists, and said to save and verify one before rollout tests and to pause rollout work until a known-good baseline boots. That baseline is still missing.
+- The repository has `tests/kvm/cluster/grow.sh` (three control-plane nodes plus a worker, with node power loss), written for the Rocky images. Whether K6 means running it, or an upstream-specific variant, against the upstream image is not stated.
+- Requirement to unblock: the K6 acceptance criteria from the plan, and a saved and verified restorable lab baseline.
