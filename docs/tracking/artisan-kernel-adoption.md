@@ -19,8 +19,8 @@ In progress, Passed, Failed, Blocked.
 | --- | --- | --- | --- | --- |
 | K0 | Inventory, baseline and ADR | — | Passed | Blocked: combined regression failed at missing `shellcheck`; no restorable lab baseline saved |
 | K1 | Verified upstream source and build config | K0 | Passed | Passed |
-| K2 | Kernel RPM packaging and reproducible inputs | K1 | Passed | In progress: builder + SRPM + contract tests passed; full -ba compile running |
-| K3 | Experimental bootc image integration | K2 | Passed | In progress: contract + negative + rocky verify-base passed; upstream compose pending full kernel RPM compile |
+| K2 | Kernel RPM packaging and reproducible inputs | K1 | Passed | Passed: full -ba build produced the four binary RPMs, SRPM, repodata and provenance (unsigned, dev only) |
+| K3 | Experimental bootc image integration | K2 | Passed | Passed: upstream base and OS image composed, verify-base, bootc lint and in-image checks passed (WSL artisan-lab; no boot test, that is K5) |
 | K4 | Security, provenance and CI isolation | K2, K3 | Not started | Not started |
 | K5 | Single-VM installation and boot | K3, K4 | Not started | Not started |
 | K6 | Three-node Hive lifecycle and failure tests | K5 | Not started | Not started |
@@ -302,13 +302,40 @@ Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-ker
 - `KERNEL_RPM_STAGE=srpm make kernel-rpm` — exit 0; produced `artisan-kernel-7.3.11-artisan.1.src.rpm` (156 MB, SHA-256 `22972b15a763204dbbbf2738b63d98bfaeeb6def85bb85a04348ac97e79c76db`) and `provenance.json` (`signing_status: unsigned-dev-only`)
 - Full `KERNEL_RPM_STAGE=all make kernel-rpm` (`rpmbuild -ba -j16`): `%prep`, `olddefconfig`, and `bzImage`/`modules` compilation verified compiling cleanly in WSL `artisan-lab` (full distro-sized Rocky-derived module set still compiling in background at K2 commit time; see K3/build log update).
 
+### Full binary RPM build (2026-12-30, WSL `artisan-lab`)
+
+The full `rpmbuild -ba -j16` succeeded at 08:24 (UTC+2) after three failed runs, each fixed on this branch:
+
+- `f4e6ed6`: dropped the Rocky S`AT file path that broke the upstream 7.3.11 `bzImage`.
+- `4aa4953`: restored the generated module signing key path for `modules_install` (with a negative test).
+- `c48e4a0`: installed `arch/x86/Makefile` under `usr/src/kernels/<kver>/arch/x86` instead of overwriting the top-level `Makefile` in the devel tree (with a contract test).
+
+Outputs in `/var/tmp/artisan-kernel-7.3.11/out/kernel-rpms/` (all unsigned, `signing_status: unsigned-dev-only`, development only):
+
+| File | SHA-256 |
+| --- | --- |
+| `artisan-kernel-7.3.11-artisan.1.x86_64.rpm` | `8e9f080c121405f598b25896b106c7f0920dff9ce0e3f696f5997fb934370fb6` |
+| `artisan-kernel-core-7.3.11-artisan.1.x86_64.rpm` | `0edee79fc05a9b082619f0fba78c07aa72b4cfb66293dfe31e33b32d5d3272b1` |
+| `artisan-kernel-modules-7.3.11-artisan.1.x86_64.rpm` | `c39bf7c0f16199e1712bc1708eb32c8d26390cdbf7dd09f42663d24f83833db0` |
+| `artisan-kernel-devel-7.3.11-artisan.1.x86_64.rpm` | `3386c50cdaa7a5e7bf8b4d82fe41dc8828a8ba2b79cc1e856934e5ef2d76f92f` |
+| `../kernel-srpms/artisan-kernel-7.3.11-artisan.1.src.rpm` (from the full build) | `40575ef5feb095f2b79c8f4d2e1248d78e27ed0b5a98ec2343b94b44979455dd` |
+| `provenance.json` | `009ca41f60641f43103adb19302a63a300a1fc68f240c90cfb953edab3e32897` |
+
+The SHA-256 values match the `packages` list in `provenance.json`. `provenance.json` records source tarball SHA-256 `8113b22d40f3b971283e134e5c666b3ad7f3874d9c1e9bbc0356ca3ff6cfc65e`, GPG fingerprint `647F28654894E3`D457199`E38D``DC86092693E`, config SHA-256 `5bd9c2e3619f0c4e125c531c1ccbb721c5795f63e3888c5f200a616e215c8191`, builder image `sha256:7512930cd066437aeecdd4e457a7020bc2150a10aadd5d8986f0b27ac9be10c7`.
+
+- `rpm -qpi`: all four are `7.3.11-artisan.1`, `x86_64`, `GPL-2.0-only`, signature `(none)`, source RPM `artisan-kernel-7.3.11-artisan.1.src.rpm`.
+- Provides: `artisan-kernel` provides `installonlypkg(kernel)`; `artisan-kernel-core` provides `kernel-uname-r` and `kernel-core-uname-r` = `7.3.11-artisan.1.x86_64`; `artisan-kernel-modules` provides `kernel-modules-uname-r`; `artisan-kernel-devel` provides `kernel-devel-uname-r`.
+- Requires: `artisan-kernel` requires `artisan-kernel-core` and `artisan-kernel-modules` (same EVR); `artisan-kernel-core` requires `kmod`; `artisan-kernel-modules` requires `artisan-kernel-core` and `/bin/sh`; `artisan-kernel-devel` requires only rpmlib features.
+- File layout: `artisan-kernel` has 3 license files. `artisan-kernel-core` has 20 entries under `/usr/lib/modules/7.3.11-artisan.1.x86_64/` including `vmlinuz`, `System.map`, `config` and `modules.*`. `artisan-kernel-modules` has 3278 entries including 2572 uncompressed `.ko` files. `artisan-kernel-devel` has 12881 entries under `/usr/src/kernels/7.3.11-artisan.1.x86_64/` including `Makefile`, `arch/x86/Makefile`, `Module.symvers` and `.config`, plus the `/usr/lib/modules/7.3.11-artisan.1.x86_64/build` symlink.
+- `repodata/` is present (`repomd.xml`, primary, filelists, other); `dnf repoquery` against it lists all four packages.
+
 ## K3 — Experimental bootc image integration
 
 Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11`.
 
 ### Deliverables added / updated
 
-- `image/base/artisan-base-upstream.yaml` & `image/base/Containerfile.upstream`: isolated `KERNEL_FLAVOR=upstream` bootc compose variant keeping Rocky Linux 10.3 userspace (`ID=rocky`, `VERSION_ID=10.3`), excluding Rocky `kernel*` packages, installing `artisan-kernel-core` + `artisan-kernel-modules` from the local verified `kernel-rpms` build context, adding a DNF `exclude=` guard so Rocky kernels cannot be pulled back in, running `depmod` and controlled non-hostonly `dracut --no-hostonly`, asserting a single kernel tree under `/usr/lib/modules`, recording `io.artisan.os.kernel-*` OCI labels, and running `bootc container lint`.
+- `image/base/artisan-base-upstream.yaml` & `image/base/Containerfile.upstream`: isolated `KERNEL_FLAVOR=upstream` bootc compose variant keeping Rocky Linux 10.3 userspace (`ID=rocky`, `VERSION_ID=10.3`), excluding Rocky `kernel*` packages, installing `artisan-kernel-core` + `artisan-kernel-modules` from the local verified `kernel-rpms` build context, adding a DNF `exclude=` guard so Rocky kernels cannot be pulled back in, running `depmod` (rpm-ostree then builds the non-hostonly initramfs), asserting a single kernel tree under `/usr/lib/modules`, recording `io.artisan.os.kernel-*` OCI labels, and running `bootc container lint`.
 - `image/base/artisan-base.yaml` & `image/base/Containerfile`: untouched (`KERNEL_FLAVOR=rocky` default path unchanged).
 - `scripts/lib.sh`: opt-in `KERNEL_FLAVOR=rocky|upstream` (default `rocky`, rejects invalid values), safe env-var precedence over sourced manifests, isolated default repositories for upstream (`localhost/artisan/rocky-bootc-upstream`, `localhost/artisan/os-upstream`), and fail-closed flavor collision check on `$OUT/base.env`.
 - `scripts/build-base.sh` & `scripts/build-image.sh` & `Containerfile`: flavor-aware base and OS image builds, recording `BASE_KERNEL_FLAVOR` in `$OUT/base.env` and `io.artisan.os.kernel-{flavor,release,source-sha256,config-sha256}` OCI labels while keeping Rocky `ID`/`VERSION_ID` in `/usr/lib/os-release`; `upstream` defaults `PUSH=0`.
@@ -322,5 +349,32 @@ Completed on 2026-12-30 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-ker
 - `go test -v ./internal/kernelcontract/...`, `go test ./...`, and `go vet ./... && GOOS=linux go vet ./...` — exit 0
 - Real Podman `scripts/verify-base.sh` positive test (`KERNEL_FLAVOR=rocky` on local `localhost/artisan/rocky-bootc@sha256:07763d627c731043345e57975e6c0a1debcd2190dd679f2a3320917f2bd620c6`) — exit 0 (`bootc 1.17.1`, `Base verified`)
 - Real Podman `scripts/verify-base.sh` negative test (`KERNEL_FLAVOR=upstream` against the Rocky base image) — failed closed as expected (non-zero exit)
-- End-to-end upstream bootc compose (`OUT=$PWD/build/upstream-7.3.11 KERNEL_FLAVOR=upstream PUSH=0 make base-image rpm os-image`): deferred until the full `rpmbuild -ba -j16` Linux 7.3.11 compile completes in WSL `/var/tmp/artisan-kernel-7.3.11/out/kernel-rpms/` (active compile verified past 7,488 translation units with zero errors; log at `/var/tmp/artisan-kernel-7.3.11/build-all.log`).
+- End-to-end upstream bootc compose: see "Upstream compose and OS image" below.
+
+### Upstream compose and OS image (2026-12-30, WSL `artisan-lab`)
+
+Compose fix history (failed logs archived in `/var/tmp/artisan-kernel-7.3.11/`):
+
+1. First compose failed because the Rocky base manifest still requested the stock `kernel` package, which the upstream flavor excludes. Fixed in `60158f2`: the upstream-only `upstream-kernel.yaml` requests `artisan-kernel-core` and `artisan-kernel-modules`.
+2. Second compose failed in postprocess: dracut `Invalid tmpdir '/var/tmp'`. Fixed in `af58528`: created `/var/tmp` before dracut.
+3. Third compose (relaunched 08:53) got past that, but the manifest's own dracut run could not install `/usr/lib/passwd` and `/usr/lib/group` (rpm-ostree migrates them to `/usr/lib` only after postprocess), and rpm-ostree then aborted with `assertion failed (bootdir == "usr/lib/ostree-boot")` because an initramfs already existed under `/usr/lib/modules/<kver>`. Fixed in `67df455`: the manifest no longer runs dracut; it keeps the single-kernel check and `depmod` and asserts no pre-generated initramfs, leaving rpm-ostree to build the non-hostonly initramfs (`--no-hostonly` confirmed in the compose log). Contract test replaced by `TestUpstreamManifestLeavesInitramfsToRpmOstreeK3`.
+4. Fourth compose built the upstream base. The following `make rpm` failed on three environment problems, none needing a code change:
+   - `uncommitted changes`: the untracked `.claude/` folder. Added `.claude/` to the local `.git/info/exclude`; the folder was not touched.
+   - `could not read Username for 'https://gitlab.developer.co.zw'`: Hive source fetch. Reran with `HIVE_SOURCE=/mnt/d/DeveloperPrince/golang/developerprince-podman-hive`.
+   - Rocky mirrorlist timeout inside the RPM build container. The mirrorlist answered HTTP 200 from WSL and from a container with `--network=host`, but timed out from a container on the default bridge network. `scripts/build-rpms.sh` does not honor `PODMAN_NETWORK`, so a build-only `podman` wrapper in `/var/tmp/artisan-kernel-7.3.11/netwrap/` (outside the repo) added `--network=host` to `podman run`. The host RPMs then built.
+   - The OS image then failed: `file /usr/lib/systemd/system/nginx.service.d conflicts between attempted installs of artisan-os-0.2.0-1.el10.x86_64 and nginx-filesystem`. The `artisan-os` RPM built with `OUT` under `/mnt/d` (Windows drive, directories reported as `0777`) packaged `nginx.service.d` as `drwxrwxrwx`, while earlier RPMs built under `/var/tmp` packaged it as `drwxr-xr-x`. Reran `make rpm os-image` with `OUT=/var/tmp/artisan-kernel-7.3.11/out/upstream-7.3.11` (base.env copied, base not rebuilt); the directory is `drwxr-xr-x` and the build succeeded at 09:55. No code change.
+
+Results:
+
+- Upstream base: `localhost/artisan/rocky-bootc-upstream@sha256:3f57b4b649fbeb95ad21d0c5a027b20641af45a73e58adb3122d96b71ff98283` (284 packages). An earlier successful compose of the same commit produced `sha256:98dec7a0afd2643a4d6d50383886bc7ebe712b47c4789183907d4e441d8cd739`; the base was rebuilt once more afterwards, so the compose is not bit-for-bit reproducible.
+- `KERNEL_FLAVOR=upstream scripts/verify-base.sh` on that base: exit 0, ``ase verified` (warning: ``ASE_SIGNING_KEY` unset, signature not verified).
+- `bootc container lint` on the base: 13 checks passed, 1 skipped, 1 warning: `runtime-deps: Missing required runtime dependencies: zstd`. Known item, not fixed.
+- Final OS image: `localhost/artisan/os-upstream@sha256:763eeb50e05c42a23575a784b2ee65c143fbea50355a30b52c866f9e028bd757` (tag `localhost/artisan/os-upstream:0.2.0-upstream-k7.3.11-candidate`, not pushed).
+- `bootc container lint` on the final image: 14 checks passed, 1 skipped, no warnings.
+- In-image checks on the final image: exactly one modules directory, `7.3.11-artisan.1.x86_64`, with `vmlinuz` (17621504 bytes) and `initramfs.img` (59929403 bytes); kernel packages are only `artisan-kernel-core-7.3.11-artisan.1.x86_64` and `artisan-kernel-modules-7.3.11-artisan.1.x86_64`, no Rocky `kernel*`; SELinux targeted policy `policy.35` present and `/etc/selinux/config` says `SELINUX=enforcing` (`getenforce` inside `podman run` reports `Disabled` because the WSL container has no SELinux); `/usr/lib/os-release` has `ID="rocky"`, `VERSION_ID="10.3"`, `PRETTY_NAME="Artisan OS 0.2.0 (Rocky Linux 10.3)"`.
+- Final image labels: `io.artisan.os.kernel-flavor=upstream`, `io.artisan.os.kernel-release=7.3.11-artisan.1.x86_64`, `io.artisan.os.kernel-source-sha256=8113b22d40f3b971283e134e5c666b3ad7f3874d9c1e9bbc0356ca3ff6cfc65e`, `io.artisan.os.kernel-config-sha256=5bd9c2e3619f0c4e125c531c1ccbb721c5795f63e3888c5f200a616e215c8191`, `io.artisan.os.rocky-version=10.3`, `containers.bootc=1`, `org.opencontainers.image.revision=67df455e6435d6d5c65586d2c4422330b0cb98a1`.
+- Host RPMs used (`/var/tmp/artisan-kernel-7.3.11/out/upstream-7.3.11/rpms/`, unsigned, `RPM_SIGNING_KEY_ID` unset): `artisan-etcd-3.5.37-1.el10.x86_64.rpm` `36cf588231cc063025ac6cef0f917877d6553aad960007247b872a459880a365`, `artisan-hive-0.2.0^git2601d27bd5bd-1.el10.x86_64.rpm` `5f0d0ad0848ef35b66cabdb0424c2c45d7c8a8097bb4b012cc4aa3cc86b266d7`, `artisan-os-0.2.0-1.el10.x86_64.rpm` `4fc5c280843d6c91148b02f162cf100cc24efaf29885f46adebde9f7192db5cf`.
+- `release-metadata.sh` (`KERNEL_FLAVOR=upstream`): exit 0; `image` `localhost/artisan/os-upstream@sha256:763eeb50e05c42a23575a784b2ee65c143fbea50355a30b52c866f9e028bd757`, `kernel_version` `7.3.11-artisan.1.x86_64`, `rocky_version` `10.3`, `os_version` `0.2.0`, `channel` `candidate`, `signing_identity` empty.
+- Default Rocky path: `go test ./...` exit 0 (all packages ok), `go vet ./...` ok; `KERNEL_FLAVOR=rocky scripts/verify-base.sh` against `localhost/artisan/rocky-bootc@sha256:07763d627c731043345e57975e6c0a1debcd2190dd679f2a3320917f2bd620c6` exit 0, ``ase verified`. `image/base/artisan-base.yaml` and `image/base/Containerfile` unchanged.
+- Not covered here: no boot, install, ARM, GPU or Secure `oot evidence. Signing is not done (development only). K4 not started.
 
