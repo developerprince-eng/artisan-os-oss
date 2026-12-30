@@ -119,7 +119,7 @@ func TestSingleKernelAssertionK3Contract(t *testing.T) {
 		t.Fatal(err)
 	}
 	yamlStr := string(yamlBytes)
-	for _, want := range []string{"artisan-kernel-core", "artisan-kernel-modules", "- kernel-core", "dracut --no-hostonly"} {
+	for _, want := range []string{"artisan-kernel-core", "artisan-kernel-modules", "- kernel-core", "depmod -a"} {
 		if !strings.Contains(yamlStr, want) {
 			t.Errorf("image/base/artisan-base-upstream.yaml missing %q", want)
 		}
@@ -221,22 +221,30 @@ func TestUpstreamComposeReplacesRecipeKernelRequestK3(t *testing.T) {
 	}
 }
 
-// Regression: dracut in the upstream compose postprocess failed with
-// "Invalid tmpdir '/var/tmp'" because the compose root has no /var/tmp.
-// The manifest must create it before invoking dracut.
-func TestUpstreamManifestCreatesDracutTmpdirK3(t *testing.T) {
+// Regression: running dracut in the upstream compose postprocess failed twice:
+// first with "Invalid tmpdir '/var/tmp'", then because /usr/lib/passwd and
+// /usr/lib/group do not exist until rpm-ostree migrates them after postprocess,
+// and rpm-ostree then aborted with
+// assertion failed (bootdir == "usr/lib/ostree-boot") because an initramfs was
+// already present under /usr/lib/modules/<kver>. rpm-ostree must be left to
+// generate the initramfs itself, so the manifest must not invoke dracut or
+// write an initramfs.
+func TestUpstreamManifestLeavesInitramfsToRpmOstreeK3(t *testing.T) {
 	root := repoRoot(t)
 	b, err := os.ReadFile(filepath.Join(root, "image", "base", "artisan-base-upstream.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := string(b)
-	mk := strings.Index(s, "install -d -m 1777 /var/tmp")
-	dr := strings.Index(s, "dracut --no-hostonly")
-	if mk < 0 {
-		t.Fatal("image/base/artisan-base-upstream.yaml does not create /var/tmp before dracut")
+	for _, line := range strings.Split(string(b), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if strings.Contains(trimmed, "dracut ") || strings.HasSuffix(trimmed, "dracut") {
+			t.Errorf("image/base/artisan-base-upstream.yaml must not run dracut in postprocess: %q", trimmed)
+		}
 	}
-	if dr < 0 || mk > dr {
-		t.Error("/var/tmp must be created before dracut runs")
+	if !strings.Contains(string(b), `test ! -e "/usr/lib/modules/${kver}/initramfs.img"`) {
+		t.Error("image/base/artisan-base-upstream.yaml must assert no pre-generated initramfs before rpm-ostree runs")
 	}
 }
