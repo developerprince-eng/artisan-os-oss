@@ -5,7 +5,18 @@ ref="$(candidate_ref)"
 require_tool podman
 require_tool jq
 
-kernel="$(podman run --rm --entrypoint /bin/sh "$ref" -c 'ls /usr/lib/modules | head -n1')"
+kernel="$(podman run --rm --entrypoint /bin/sh "$ref" -c '
+  set -- /usr/lib/modules/*
+  if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+    echo "error: expected exactly 1 kernel directory under /usr/lib/modules, found $#" >&2
+    exit 1
+  fi
+  basename "$1"')"
+[[ -n "$kernel" ]] || die "failed to determine kernel release from $ref"
+if [[ "$KERNEL_FLAVOR" == "upstream" && "$kernel" != "$EXPECTED_KERNEL_RELEASE" ]]; then
+  die "kernel release mismatch in $ref: got $kernel, expected $EXPECTED_KERNEL_RELEASE"
+fi
+
 podman_v="$(podman run --rm --entrypoint /usr/bin/podman "$ref" --version | awk '{print $3}')"
 artifacts="$({ cat "$OUT"/*/artifact.json 2>/dev/null || true; } | jq -s .)" # none: []
 jq -n \

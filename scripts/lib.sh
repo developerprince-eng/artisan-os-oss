@@ -7,18 +7,62 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${OUT:-$ROOT/build}"
 mkdir -p "$OUT"
 
+die() { echo "error: $*" >&2; exit 1; }
+log() { echo "==> $*" >&2; }
+
+# Capture caller overrides BEFORE sourcing manifests so env vars take precedence.
+_artisan_caller_flavor="${KERNEL_FLAVOR:-rocky}"
+_artisan_caller_base_repo="${BASE_REPOSITORY:-}"
+_artisan_caller_release_repo="${RELEASE_REPOSITORY:-}"
+_artisan_caller_base_image="${BASE_IMAGE:-}"
+
+case "$_artisan_caller_flavor" in
+  rocky|upstream) ;;
+  *) die "invalid KERNEL_FLAVOR=$_artisan_caller_flavor (expected rocky or upstream)" ;;
+esac
+
 # shellcheck source=/dev/null
 source "$ROOT/manifests/base.env"
+
+KERNEL_FLAVOR="$_artisan_caller_flavor"
+EXPECTED_KERNEL_RELEASE=""
+KERNEL_SOURCE_SHA256=""
+KERNEL_CONFIG_SHA256=""
+
+if [[ "$KERNEL_FLAVOR" == "upstream" ]]; then
+  # shellcheck source=/dev/null
+  source "$ROOT/manifests/kernel.env"
+  BASE_REPOSITORY="${_artisan_caller_base_repo:-localhost/artisan/rocky-bootc-upstream}"
+  RELEASE_REPOSITORY="${_artisan_caller_release_repo:-localhost/artisan/os-upstream}"
+  EXPECTED_KERNEL_RELEASE="${KERNEL_VERSION}-${KERNEL_RELEASE_SUFFIX}.${ARCH}"
+  KERNEL_SOURCE_SHA256="${KERNEL_TAR_XZ_SHA256:-}"
+  if [[ -s "$ROOT/${KERNEL_CONFIG_FILE:-}" ]]; then
+    KERNEL_CONFIG_SHA256="$(sha256sum "$ROOT/$KERNEL_CONFIG_FILE" | awk '{print $1}')"
+  fi
+else
+  [[ -n "$_artisan_caller_base_repo" ]] && BASE_REPOSITORY="$_artisan_caller_base_repo"
+  [[ -n "$_artisan_caller_release_repo" ]] && RELEASE_REPOSITORY="$_artisan_caller_release_repo"
+fi
+
 # `make base-image` records the base it composed here; it wins over the
-# pinned BASE_IMAGE so a local build uses the local base.
-# shellcheck source=/dev/null
-if [[ -s "$OUT/base.env" ]]; then source "$OUT/base.env"; fi
+# pinned BASE_IMAGE so a local build uses the local base, while failing closed
+# if the recorded flavor does not match KERNEL_FLAVOR.
+if [[ -s "$OUT/base.env" ]]; then
+  BASE_KERNEL_FLAVOR=""
+  # shellcheck source=/dev/null
+  source "$OUT/base.env"
+  _recorded_flavor="${BASE_KERNEL_FLAVOR:-rocky}"
+  if [[ "$_recorded_flavor" != "$KERNEL_FLAVOR" ]]; then
+    die "flavor collision in $OUT/base.env: recorded BASE_KERNEL_FLAVOR=$_recorded_flavor does not match KERNEL_FLAVOR=$KERNEL_FLAVOR (use an isolated OUT directory per flavor)"
+  fi
+fi
+
+# Explicit caller BASE_IMAGE always wins if provided.
+[[ -n "$_artisan_caller_base_image" ]] && BASE_IMAGE="$_artisan_caller_base_image"
+
 OS_VERSION="${OS_VERSION:-$(cat "$ROOT/VERSION")}"
 SOURCE_REVISION="${SOURCE_REVISION:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)}"
 BUILD_TIME="${BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
-
-die() { echo "error: $*" >&2; exit 1; }
-log() { echo "==> $*" >&2; }
 
 # require_pinned NAME: the variable must be set and digest-pinned.
 require_pinned() {

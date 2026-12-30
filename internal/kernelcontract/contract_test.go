@@ -33,7 +33,7 @@ func parseEnvFile(t *testing.T, path string) map[string]string {
 		if !ok {
 			continue
 		}
-		out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'` + "`" + ``)
+		out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`+"`"+``)
 	}
 	return out
 }

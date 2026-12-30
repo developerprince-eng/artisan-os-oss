@@ -14,6 +14,10 @@ ARG ARTISAN_OS_VERSION
 ARG ROCKY_VERSION
 ARG BUILD_TIME
 ARG SOURCE_REVISION
+ARG KERNEL_FLAVOR=rocky
+ARG KERNEL_RELEASE=""
+ARG KERNEL_SOURCE_SHA256=""
+ARG KERNEL_CONFIG_SHA256=""
 
 LABEL org.opencontainers.image.title="Artisan OS" \
       org.opencontainers.image.version="${ARTISAN_OS_VERSION}" \
@@ -22,7 +26,11 @@ LABEL org.opencontainers.image.title="Artisan OS" \
       org.opencontainers.image.vendor="DeveloperPrince" \
       org.opencontainers.image.source="https://github.com/developerprince-eng/artisan-os" \
       containers.bootc="1" \
-      io.artisan.os.rocky-version="${ROCKY_VERSION}"
+      io.artisan.os.rocky-version="${ROCKY_VERSION}" \
+      io.artisan.os.kernel-flavor="${KERNEL_FLAVOR}" \
+      io.artisan.os.kernel-release="${KERNEL_RELEASE}" \
+      io.artisan.os.kernel-source-sha256="${KERNEL_SOURCE_SHA256}" \
+      io.artisan.os.kernel-config-sha256="${KERNEL_CONFIG_SHA256}"
 
 # Runtime packages, pinned by the versions in manifests/packages.lock (the
 # make target verifies the lock against the repository metadata first).

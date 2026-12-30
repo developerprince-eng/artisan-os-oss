@@ -21,9 +21,15 @@ case "${1:-}" in
     [[ -s "$OUT/sbom.syft.json" ]] || die "no SBOM to scan (run make sbom)"
     grype "sbom:$OUT/sbom.syft.json" --config "$ROOT/security/grype.yaml" -o json >"$OUT/vulnerabilities.json"
     # Every kernel module of the image, loadable or built in, for exceptions that
-    # rest on one not being there.
-    podman run --rm --entrypoint /bin/sh "$ref" -c \
-      'cd /usr/lib/modules/*/ && cat modules.builtin && find . -name "*.ko*"' >"$OUT/kernel-modules.txt"
+    # rest on one not being there. Assert exactly one kernel directory without
+    # wildcard ambiguity.
+    podman run --rm --entrypoint /bin/sh "$ref" -c '
+      set -- /usr/lib/modules/*
+      if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then
+        echo "error: expected exactly 1 kernel directory under /usr/lib/modules, found $#" >&2
+        exit 1
+      fi
+      cd "$1" && cat modules.builtin && find . -name "*.ko*"' >"$OUT/kernel-modules.txt"
     # Fails on every High or Critical finding without a valid entry in
     # security/vulnerability-exceptions.json.
     (cd "$ROOT" && go run ./cmd/artisan-vulngate -root "$ROOT" -out "$OUT" -arch "$ARCH")
