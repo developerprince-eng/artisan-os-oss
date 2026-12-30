@@ -7,7 +7,15 @@ require_tool podman
 
 [[ "$OS_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || die "OS_VERSION=$OS_VERSION is not MAJOR.MINOR.PATCH; nodes compare it"
 # Public keys the image accepts later releases from (security/keys/README.md).
-keys="${RELEASE_KEYS_DIR:-$ROOT/security/keys}"
+if [[ "$KERNEL_FLAVOR" == "upstream" ]]; then
+  keys="${RELEASE_KEYS_DIR:-$ROOT/security/keys-upstream}"
+  [[ -d "$keys" ]] || die "upstream release keys directory does not exist: $keys"
+  if [[ "$(cd "$keys" && pwd -P)" == "$(cd "$ROOT/security/keys" && pwd -P)" ]]; then
+    die "upstream flavor refuses production release keys directory ($ROOT/security/keys)"
+  fi
+else
+  keys="${RELEASE_KEYS_DIR:-$ROOT/security/keys}"
+fi
 if grep -rqs "PRIVATE KEY" "$keys"; then die "$keys holds a private key; only public keys go into an image"; fi
 if ! compgen -G "$keys/*.pub" >/dev/null; then log "WARNING: no release key in $keys; nodes running this image refuse every OS update"; fi
 

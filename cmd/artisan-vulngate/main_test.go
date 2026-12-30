@@ -31,11 +31,11 @@ func TestRun(t *testing.T) {
 	now := time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
 
 	var b strings.Builder
-	if _, err := run(root, out, "x86_64", now, &b); err == nil {
+	if _, err := run(root, out, "x86_64", "", now, &b); err == nil {
 		t.Fatal("passed without a report")
 	}
 	put(filepath.Join(out, "vulnerabilities.json"), report)
-	passed, err := run(root, out, "x86_64", now, &b)
+	passed, err := run(root, out, "x86_64", "", now, &b)
 	if err != nil || passed {
 		t.Fatalf("open findings: passed=%v err=%v", passed, err)
 	}
@@ -50,11 +50,47 @@ func TestRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(exceptions, string(proposal))
-	if _, err := run(root, out, "x86_64", now, &b); err == nil {
+	if _, err := run(root, out, "x86_64", "", now, &b); err == nil {
 		t.Error("an unsigned proposal was accepted as it is")
 	}
 	put(exceptions, `{"exceptions":[`+excuse+`]}`)
-	if passed, err := run(root, out, "x86_64", now, &b); err != nil || !passed {
+	if passed, err := run(root, out, "x86_64", "", now, &b); err != nil || !passed {
 		t.Errorf("everything excused: passed=%v err=%v\n%s", passed, err, b.String())
+	}
+}
+
+func TestRunCustomExceptionsIsolation(t *testing.T) {
+	const report = `{"distro":{"name":"rockylinux","version":"10.3"},"matches":[
+	 {"vulnerability":{"id":"CVE-2026-1","severity":"High","fix":{"state":"not-fixed"}},"artifact":{"name":"crun","version":"1.31","type":"rpm"}}]}`
+	const rockyExcuse = `{"exceptions":[{"vulnerabilities":["CVE-2026-1"],"packages":["crun"],"version":"1.31","status":"not-affected","reason":"Rocky package build is not affected by this issue.","evidence":"looked","added":"2027-01-01","expires":"2027-02-01"}]}`
+	root, out := t.TempDir(), t.TempDir()
+	put := func(path, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(filepath.Join(root, "security", "vulnerability-exceptions.json"), rockyExcuse)
+	upstreamExc := filepath.Join(root, "security", "vulnerability-exceptions-upstream.json")
+	put(upstreamExc, `{"exceptions":[]}`)
+	put(filepath.Join(out, "kernel-modules.txt"), "kernel/net/ipv6/ipv6.ko\n")
+	put(filepath.Join(out, "vulnerabilities.json"), report)
+	now := time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC)
+
+	var bRocky strings.Builder
+	passed, err := run(root, out, "x86_64", "", now, &bRocky)
+	if err != nil || !passed {
+		t.Fatalf("default Rocky exceptions should excuse finding: passed=%v err=%v\n%s", passed, err, bRocky.String())
+	}
+	var bUpstream strings.Builder
+	passed, err = run(root, out, "x86_64", upstreamExc, now, &bUpstream)
+	if err != nil || passed {
+		t.Fatalf("upstream empty exceptions must not inherit Rocky exceptions: passed=%v err=%v\n%s", passed, err, bUpstream.String())
+	}
+	if !strings.Contains(bUpstream.String(), "FAILED: 1 open") {
+		t.Errorf("expected 1 open finding for upstream, got:\n%s", bUpstream.String())
 	}
 }

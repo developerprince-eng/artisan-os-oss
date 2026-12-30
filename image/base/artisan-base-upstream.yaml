@@ -13,6 +13,7 @@ packages:
   - rocky-repos
   - cloud-utils-growpart
   - chrony
+  - zstd
   - artisan-kernel-core
   - artisan-kernel-modules
 

@@ -24,6 +24,13 @@ esac
 # shellcheck source=/dev/null
 source "$ROOT/manifests/base.env"
 
+# Preserve the default Rocky repository coordinates so upstream-flavor scripts
+# can refuse any attempt to target the production/default Rocky repositories.
+# shellcheck disable=SC2034
+ROCKY_BASE_REPOSITORY="$BASE_REPOSITORY"
+# shellcheck disable=SC2034
+ROCKY_RELEASE_REPOSITORY="$RELEASE_REPOSITORY"
+
 KERNEL_FLAVOR="$_artisan_caller_flavor"
 EXPECTED_KERNEL_RELEASE=""
 KERNEL_SOURCE_SHA256=""
@@ -34,10 +41,19 @@ if [[ "$KERNEL_FLAVOR" == "upstream" ]]; then
   source "$ROOT/manifests/kernel.env"
   BASE_REPOSITORY="${_artisan_caller_base_repo:-localhost/artisan/rocky-bootc-upstream}"
   RELEASE_REPOSITORY="${_artisan_caller_release_repo:-localhost/artisan/os-upstream}"
+  if [[ "$BASE_REPOSITORY" == "$ROCKY_BASE_REPOSITORY" ]]; then
+    die "upstream flavor refuses Rocky BASE_REPOSITORY ($ROCKY_BASE_REPOSITORY); use an isolated lab repository"
+  fi
+  if [[ "$RELEASE_REPOSITORY" == "$ROCKY_RELEASE_REPOSITORY" ]]; then
+    die "upstream flavor refuses Rocky RELEASE_REPOSITORY ($ROCKY_RELEASE_REPOSITORY); use an isolated lab repository"
+  fi
+  # shellcheck disable=SC2034
   EXPECTED_KERNEL_RELEASE="${KERNEL_VERSION}-${KERNEL_RELEASE_SUFFIX}.${ARCH}"
+  # shellcheck disable=SC2034
   KERNEL_SOURCE_SHA256="${KERNEL_TAR_XZ_SHA256:-}"
   if [[ -s "$ROOT/${KERNEL_CONFIG_FILE:-}" ]]; then
-    KERNEL_CONFIG_SHA256="$(sha256sum "$ROOT/$KERNEL_CONFIG_FILE" | awk '{print $1}')"
+    # shellcheck disable=SC2034
+  KERNEL_CONFIG_SHA256="$(sha256sum "$ROOT/$KERNEL_CONFIG_FILE" | awk '{print $1}')"
   fi
 else
   [[ -n "$_artisan_caller_base_repo" ]] && BASE_REPOSITORY="$_artisan_caller_base_repo"

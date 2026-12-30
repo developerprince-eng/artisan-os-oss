@@ -21,8 +21,9 @@ func main() {
 	root := flag.String("root", ".", "this repository")
 	out := flag.String("out", "build", "directory with vulnerabilities.json and kernel-modules.txt")
 	arch := flag.String("arch", "x86_64", "architecture of the image")
+	exceptions := flag.String("exceptions", "", "path to vulnerability exceptions JSON (defaults to <root>/security/vulnerability-exceptions.json)")
 	flag.Parse()
-	passed, err := run(*root, *out, *arch, time.Now().UTC(), os.Stdout)
+	passed, err := run(*root, *out, *arch, *exceptions, time.Now().UTC(), os.Stdout)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(2)
@@ -32,8 +33,15 @@ func main() {
 	}
 }
 
-func run(root, out, arch string, now time.Time, w io.Writer) (bool, error) {
-	data, err := os.ReadFile(filepath.Join(root, "security", "vulnerability-exceptions.json"))
+func resolveExceptionsPath(root, override string) string {
+	if strings.TrimSpace(override) != "" {
+		return override
+	}
+	return filepath.Join(root, "security", "vulnerability-exceptions.json")
+}
+
+func run(root, out, arch, exceptionsPath string, now time.Time, w io.Writer) (bool, error) {
+	data, err := os.ReadFile(resolveExceptionsPath(root, exceptionsPath))
 	if err != nil {
 		return false, err
 	}
