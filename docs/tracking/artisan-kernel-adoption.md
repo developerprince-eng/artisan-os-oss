@@ -876,8 +876,51 @@ Owner asked at 13:00 SAST: "track down the taint and rebuild the upstream with t
 - New upstream OS image: `localhost/artisan/os-upstream@sha256:436395aa51bf5c1c067d8361c5c8e16802c7d7b09ce9f5facb7fe1380effbeed` (`0.2.0-upstream-k7.3.11-candidate`), countme check passed. The previous `sha256:3576a6d4...` is still in local storage, untagged.
 - `tests/kvm/kernel-boot.sh` (UEFI and BIOS): exit 0, 34 PASS, `DONE failures=0`; kernel taint check passed on both.
 - Countme in guests booted from fresh overlays of that install: UEFI and BIOS, kernel `7.3.11-artisan.1.x86_64`, SELinux Enforcing, taint 0, booted digest matched, timer enabled. `systemctl start rpm-ostree-countme.service` exit 0, result success, `Successful requests: 3/3`, no `rltype` in the journal, 0 failed units, 0 AVC.
-- First countme attempt reused the overlays that `kernel-boot.sh` had already booted; the UEFI guest stalled in the initrd (`clocksource: Watchdog ... timed out`) and never became reachable over SSH. It was stopped and repeated from fresh overlays, which booted normally. Not investigated further.
+- First countme attempt reused the overlays that `kernel-boot.sh` had already booted; the UEFI guest stalled in the initrd (`clocksource: Watchdog ... timed out`) and never became reachable over SSH. It was stopped and repeated from fresh overlays, which booted normally. Investigated later; see "UEFI boot stall on a reused overlay".
 - Host checks: `make lint`, `go vet ./...` and `go test -race -cover ./...` passed; `verify-base` passed on the new default Rocky base and the new upstream base (signature not verified, `BASE_SIGNING_KEY` unset). 0 lab disk images remain.
+
+#### UEFI boot stall on a reused overlay (investigated 2026-12-31, SAST)
+
+Owner asked at 15:00 SAST: "Investigate the stale, if everything is ok then push to Gitlab and raise PR once pipeline passes merge to main to release a version for use". **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.**
+
+**The stall**
+
+- At about 13:10 SAST the upstream OS image `localhost/artisan/os-upstream@sha256:436395aa51bf5c1c067d8361c5c8e16802c7d7b09ce9f5facb7fe1380effbeed` was booted UEFI from the overlay that `tests/kvm/kernel-boot.sh` had already booted once (fresh OVMF vars). The serial console (`/var/tmp/ape34/uboot/countme-uefi.console`) stops in the initrd, right after `dracut-pre-pivot.service` finished:
+  - `[    9.996446] clocksource: Watchdog remote CPU 2 read timed out`
+  - `[  572.606605] clocksource: Watchdog kvm-clock read timed out. Readout sequence took: 237565ns`
+- QEMU started at 13:09:57 SAST; the console was last written at 13:19:34 SAST, which matches guest time 572.6 s. The guest never reached SSH login. The unit running the check was stopped at 13:23:23 SAST. The same image booted from fresh overlays at 13:23 SAST reached SSH on UEFI and BIOS.
+- The host journal shows `mini_init (203): drop_caches: 1` at 13:19:24 and 13:20:22 SAST. The same message also appears at other times of the day, so this is a coincidence in time, not a proven cause.
+
+**What the two messages mean (upstream `kernel/time/clocksource.c`)**
+
+- `Watchdog remote CPU %u read timed out` is `pr_info_once`: the remote CPU did not answer the inter-CPU skew check in time. It does not mark the clocksource unstable.
+- `Watchdog %s read timed out. Readout sequence took` is printed when every retry of the watchdog readout took longer than `WATCHDOG_READOUT_MAX_NS` (50 µs); 237565 ns is above that. The result is a skipped watchdog check, not a panic.
+- Both messages report that a vCPU was not scheduled promptly, which fits a guest whose vCPUs were starved or paused by the host. Neither message by itself stops the boot.
+
+**Clocksource configuration**
+
+- Upstream 7.3.11 config: `CONFIG_CLOCKSOURCE_WATCHDOG=y`, `CONFIG_KVM_GUEST=y`, `CONFIG_PARAVIRT_CLOCK=y`. Rocky 6.12 also has `CONFIG_CLOCKSOURCE_WATCHDOG=y`, `CONFIG_KVM_GUEST=y`, `CONFIG_PARAVIRT_CLOCK=y`.
+- All guests used clocksource `kvm-clock`. No `tsc=reliable` on the kernel command line of any guest.
+
+**Reproduction** (`/var/tmp/ape35/`, each run: fresh overlay, stop QEMU with SIGTERM as `kernel-boot.sh` does, boot the same overlay again)
+
+| Image | Host | UEFI fresh | UEFI reused | BIOS fresh | BIOS reused | SSH time | `remote CPU` lines | `kvm-clock read timed out` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Upstream 7.3.11 `sha256:436395aa...` | idle (load about 1) | 5/5 | 5/5 | 5/5 | 5/5 | 8-17 s | 6 of 20 boots | 0 |
+| Upstream 7.3.11 `sha256:436395aa...` | 32 busy loops (load 32-36) | 3/3 | 3/3 | 3/3 | 3/3 | 42-58 s | 12 of 12 boots | 0 |
+| Rocky 6.12 `sha256:6b7d346c...` | idle | 5/5 | 5/5 | 5/5 | 5/5 | about 16 s | 0 | 0 |
+| Rocky 6.12 `sha256:6b7d346c...` | 32 busy loops (load 34-36) | 3/3 | 3/3 | 3/3 | 3/3 | 50-75 s | 0 | 0 |
+
+- The first UEFI boot of the same upstream image by `kernel-boot.sh` at 13:09 SAST also printed `clocksource: Watchdog remote CPU 1 read timed out` (at 11.6 s, after the login prompt) and passed every check. So that message appears on successful boots and is not a stall marker.
+- Upstream 7.3.11: 32 of 32 boots reached SSH, including 16 reused-overlay boots. Rocky 6.12: 32 of 32 reached SSH. Under host load every upstream boot printed the remote-CPU message and still reached SSH.
+- Rocky guests printed no watchdog lines; under load, Rocky console output included `hrtimer: interrupt took ... ns`, another sign of delayed vCPU scheduling. Rocky guests show taint 65536 (Tech Preview flag, see above); upstream guests show taint 0.
+
+**Conclusion**
+
+- The stall did not reproduce in 32 upstream boots that covered fresh and reused overlays, UEFI and BIOS, idle and loaded hosts. Reused overlays and UEFI vars state are not sufficient to cause it: 16 reused-overlay upstream boots, 8 of them UEFI, reached SSH.
+- The `remote CPU` message is harmless noise on this lab host. The one stall also had a `kvm-clock` readout timeout of 237565 ns, which did not recur.
+- No evidence of a defect in the upstream kernel or image. The exact trigger of the single stall is not proven; the evidence points to a one-off host scheduling or pause event in the WSL QEMU/KVM lab. Treat it as a lab artefact unless it recurs. If it recurs, capture the host load, `drop_caches` and QEMU state at that moment.
+- Lab disks from the reproduction were deleted.
 
 ### K8b - Hardware gates
 
