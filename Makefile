@@ -6,7 +6,7 @@ GO ?= go
 LDFLAGS := -s -w -X main.version=$(VERSION)
 BINARIES := artisan-bootstrap artisan-host-broker artisan-os-agent
 
-.PHONY: all build test vet lint coverage base-image verify-base rpm kernel-source kernel-config kernel-rpm os-image sbom scan sign qcow2 installer metadata test-disks test-kvm test-kernel-boot test-kernel-cluster test-kernel-bench dist publish-gitlab publish-github promote clean
+.PHONY: all build test vet lint coverage base-image verify-base rpm kernel-source kernel-config kernel-rpm os-image sbom scan sign qcow2 installer metadata test-disks test-kvm test-kernel-boot test-kernel-cluster test-kernel-bench test-kernel-soak dist publish-gitlab publish-github promote clean
 
 all: test build
 
@@ -89,6 +89,9 @@ test-kernel-cluster:   ## Experimental upstream-kernel three-node Hive lifecycle
 
 test-kernel-bench:     ## Experimental upstream-kernel K7 benchmarks and vulnerability delta (KERNEL_FLAVOR=upstream BASELINE_IMAGE=... UPSTREAM_IMAGE=...)
 	bash tests/kvm/kernel-bench.sh
+
+test-kernel-soak:      ## Experimental upstream-kernel K8a 1-hour three-node Hive soak test (KERNEL_FLAVOR=upstream IMAGE=...@sha256:...)
+	bash tests/kvm/kernel-soak.sh
 
 promote:              ## Promote the tested digest (CHANNEL=canary|stable) without rebuilding
 	bash scripts/promote.sh $(CHANNEL)

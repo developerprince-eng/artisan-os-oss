@@ -1,0 +1,163 @@
+# Artisan OS Linux 7.3.11 kernel: K8 decision memo and MR description draft
+
+Date: 2026-12-31 (Africa/Johannesburg, SAST, UTC+2). Branch `feat/artisan-kernel-7.3.11`. Local only: nothing pushed, no MR opened, nothing merged, tagged, published or promoted.
+
+**WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.**
+
+## Summary
+
+- K0-K7 are implemented and validated in the WSL QEMU/KVM lab (K0 keeps its recorded baseline caveats; K4's gate failed on open findings).
+- The 15 owner-approved `not-affected` upstream kernel CVEs are exceptions in `security/vulnerability-exceptions-upstream.json`. The upstream vulnerability gate still **FAILS**: 69 open High or Critical findings (67 userspace + 2 `linux-kernel`).
+- **K8a soak: FAILED.** The 1-hour three-node Hive soak ended `DONE failures=5`. All failures are one failed systemd unit on `gr-cp-2`: `rpm-ostree-countme.service` (weekly Rocky mirror "count me" reporting) failed at 08:44:58 SAST because `mirrors.rockylinux.org` returned HTTP 404, and it stayed failed. Every other soak criterion passed.
+- **K8b:** Rocky 10 bare metal, GPU, `aarch64` and UEFI Secure Boot are **blocked** (no such hardware or target available in the WSL lab).
+- **K8c:** the promotion decision stays with the owner. Nothing was promoted.
+
+## K0-K8 evidence
+
+| Slice | Result | Evidence |
+| --- | --- | --- |
+| K0 Inventory, baseline and ADR | Inventory done; combined regression and restorable baseline caveats recorded | tracker K0 sections |
+| K1 Verified upstream source and build config | Passed | `manifests/kernel.env` pins |
+| K2 Kernel RPM packaging | Passed: four binary RPMs, SRPM, repodata, provenance (unsigned, dev only) | tracker K2 |
+| K3 Experimental bootc image integration | Passed | tracker K3 |
+| K4 Security, provenance and CI isolation | Partial: gate FAILED on open High/Critical findings | tracker K4 |
+| K5 Single-VM installation and boot | Passed: UEFI and BIOS boots; BIOS boot theme fixed afterwards | tracker K5 |
+| K6 Three-node Hive lifecycle and failure tests | Passed, criteria 1-10 including rollout, negative signature tests and rollback, with lab registry and lab-only key (`c4cbb6c`) | tracker K6 retest |
+| K7 Benchmarks and vulnerability delta | Passed against owner-approved criteria (`f06230c`); 17-CVE review (`f5a53a4`); 15 exceptions (`27b8b33`) | tracker K7 |
+| K8a 1-hour soak | **Failed**: `DONE failures=5` (one failed unit on `gr-cp-2`) | this memo, K8a section |
+| K8b Hardware gates | Blocked | K8b section |
+| K8c Promotion decision | Owner decision; nothing promoted | K8c section |
+
+Candidate image for K6-K8: `localhost/artisan/os-upstream@sha256:5c1489f0da4187dafad900a36291aca5d19ac65bb5bd941e1e44367992e0aa40` (`0.2.0-upstream-k7.3.11-candidate`, kernel `7.3.11-artisan.1.x86_64`).
+Rocky baseline for K7: `host18.example.internal/artisan/os@sha256:773fbe22ddb070c250387f4a030c0e885721a36662e45d297cc95b265d422522` (`0.2.2-enrollagain`, kernel `6.12.0-264.29.1.el10_3.x86_64`).
+
+## Vulnerability delta, CVE review and exceptions
+
+Grype DB: schema `v6.1.11`, built `2026-12-30 08:20:26 SAST`, checksum `sha256:6e65f39f5f7d065759e0740004276fe2db30208feae749baeb7a422c10e191df`.
+
+- Totals: Rocky 32,704 findings (4 Critical, 1,448 High; 1,434 unique High/Critical). Upstream 1,219 findings (2 Critical, 95 High; 94 unique High/Critical).
+- High/Critical delta: 17 added (all High, all NVD CPE matches on `linux-kernel` 7.3.11, 0 userspace), 1,357 removed (1,344 Rocky kernel RPM findings = 336 unique High CVEs x 4 RPMs, plus 13 Go `stdlib` `go1.26.3` findings including Critical `GO-2026-6612`), 77 common.
+- Kernel CVE matching fix (upstream flavor only): a synthetic `6.6.1-artisan.1.x86_64` SBOM went from 0 raw matches to 11,937 matches including `CVE-2024-1086`.
+- Review of the 17 added kernel CVEs (`security/kernel-cve-review-upstream.json`): all matched because of unbounded NVD CPE ranges; none confirmed affected on 7.3.11 with the K1 config. 15 were `not-affected` candidates; `CVE-2018-14625` needs its fix commit confirmed; `CVE-2021-3864` has no upstream fix (accepted-risk only, or keep open).
+
+Owner approved on 2026-12-31 adding exactly these 15 as `not-affected` exceptions, scoped to `packages: ["linux-kernel"]`, `version: "7.3.11"`, `added: 2026-12-31`, `expires: 2027-06-28`, `approved_by: developeprince (owner, 2026-12-31)`, each with reason, evidence URL and fix commit where one exists:
+
+`CVE-2016-3699`, `CVE-2017-6264`, `CVE-2018-10902`, `CVE-2019-14899`, `CVE-2020-16119`, `CVE-2020-1749`, `CVE-2021-20194`, `CVE-2022-0400`, `CVE-2022-1247`, `CVE-2022-3636`, `CVE-2023-3640`, `CVE-2023-39179`, `CVE-2023-39180`, `CVE-2023-6535`, `CVE-2023-6610`.
+
+Conditions: `rp_filter = 1` for `CVE-2019-14899`; `CONFIG_HARDENED_USERCOPY=y` for `CVE-2021-20194`; `CONFIG_SECURITY_LOCKDOWN_LSM=y` for `CVE-2016-3699`; `CONFIG_RANDOMIZE_BASE=y` for `CVE-2023-3640`; `# CONFIG_SMB_SERVER is not set` for `CVE-2023-39179`/`CVE-2023-39180`; `# CONFIG_CIFS_DEBUG2 is not set` for `CVE-2023-6610`; `absent_modules` for `dccp`, `smc`, `rose`, `ksmbd`. `CVE-2018-14625` and `CVE-2021-3864` were not added. The Rocky exceptions file `security/vulnerability-exceptions.json` is untouched.
+
+Vulngate rerun with the same Grype DB:
+
+- Before (no upstream exceptions): `FAILED: 84 open High or Critical findings` (67 userspace + 17 `linux-kernel`), exit 1.
+- After (15 exceptions): `FAILED: 69 open High or Critical findings` (67 userspace + 2 `linux-kernel`: `CVE-2018-14625`, `CVE-2021-3864`; 15 excused, 0 unused exceptions), exit 1.
+
+## Benchmarks (K7, medians of 3 runs, same VM sizing, SELinux enforcing)
+
+| Metric | Rocky | Upstream 7.3.11 |
+| --- | --- | --- |
+| UEFI boot (s) | 7.313 | 5.936 |
+| BIOS boot (s) | 6.469 | 5.975 |
+| Idle memory used (MiB) | 441.08 | 467.49 |
+| Container start, alpine:3.22 (ms) | 290.8 | 273.61 |
+| Disk seq write, 256 MiB (MiB/s) | 851.19 | 1009.2 |
+| Disk seq read, 256 MiB (MiB/s) | 3673.87 | 4679.57 |
+| Network guest to host TCP, 128 MiB (Mbps) | 3409.6 | 3203.27 |
+| Network host to guest TCP, 128 MiB (Mbps) | 5446.68 | 6729.85 |
+
+Upstream booted faster, used about 26 MiB more idle memory, and was faster on disk and host-to-guest TCP, slower on guest-to-host TCP.
+
+## K8a: 1-hour three-node Hive soak
+
+Owner-approved criteria (2026-12-31 07:37 SAST): 3-node Hive cluster on the upstream image for 1 hour, continuous container workload churn, periodic etcd quorum, health and Ready checks; pass when SELinux is enforcing with 0 AVC denials, 0 kernel oops/WARN/taint, 0 failed units, and memory/FD use is stable with no monotonic leak.
+
+Harness: `make test-kernel-soak` (`tests/kvm/kernel-soak.sh`), which runs `tests/kvm/cluster/grow.sh` with `KEEP_GUESTS=1`, then soaks for `SOAK_SECONDS=3600`, churning `podman run --rm docker.io/library/alpine:3.22` on `gr-worker-1` about every 15 s, and sampling every 300 s. Contract tests: `internal/kernelcontract/k8_test.go`. `LAB=/var/tmp/artisan-kernel-7.3.11/k8-soak`.
+
+Timeline: cluster bring-up 07:52-08:02 SAST (grow.sh exit 0, 68 PASS, 0 FAIL); timed soak 08:03:12-09:03:24 SAST (3,613 s); finished 09:03:30 SAST.
+
+An earlier launch at 07:45 SAST through a systemd unit was killed when the WSL distro stopped during disk installation, before the timed soak began. It was relaunched from scratch at 07:52 SAST as a background job, and that run completed.
+
+Result: **`DONE failures=5 churn_ok=229 churn_fail=0`**, exit 2.
+
+| Criterion | Result |
+| --- | --- |
+| Cluster bring-up (grow.sh) | Passed: exit 0, 68 PASS, 0 FAIL |
+| etcd three voters at every sample (13 samples) | Passed |
+| Control-plane nodes Ready and schedulable at every sample | Passed (no Ready failure recorded) |
+| SELinux enforcing, 0 AVC denials, all nodes, all samples and final check | Passed |
+| 0 kernel oops/WARN/BUG/Call Trace, 0 taint, all nodes | Passed |
+| 0 failed systemd units | **Failed**: `gr-cp-2` had 1 failed unit at t=2814, 3126, 3438 and 3613 s and at the final check |
+| Container churn | Passed: 229 successful runs, 0 failures |
+| Memory and FD trend, no monotonic leak | Passed by the harness rule (see trend) |
+| Kernel release `7.3.11-artisan.1.x86_64` after soak | Passed on all four nodes |
+
+Failed unit: on `gr-cp-2`, `rpm-ostree-countme.service` (Weekly rpm-ostree Count Me reporting) failed at 08:44:58 SAST (06:44:58 UTC) with exit status 1: `rpm-ostree countme` got HTTP 404 from `https://mirrors.rockylinux.org/metalink?...&countme=1` for BaseOS, AppStream and extras, then "No request successful". It is a Rocky mirror reporting job, not a kernel or Hive service, but the approved criterion is 0 failed units, so the soak is recorded as failed. It was not reset or masked.
+
+Gap: the harness sampled etcd membership (voters) and Hive Ready, but did not run `etcdctl endpoint health` during the soak. etcd endpoint health was checked by grow.sh at bring-up (members 1-3 healthy). Worker Ready was not sampled during the soak.
+
+### Trend (13 samples per node, t=0 to t=3613 s; slope is least-squares per hour)
+
+| Node | Memory used MiB first -> last (delta) | Memory slope MiB/h | podraft RSS KiB first -> last (delta) | RSS slope KiB/h | Open FDs first -> last (delta) | FD slope per h |
+| --- | --- | --- | --- | --- | --- | --- |
+| gr-cp-1 | 553 -> 530 (-23) | +11.02 | 45976 -> 48088 (+2112) | +1392.17 | 425 -> 425 (+0) | +0.00 |
+| gr-cp-2 | 492 -> 541 (+49) | +28.83 | 46172 -> 48532 (+2360) | +1030.79 | 427 -> 427 (+0) | -4.18 |
+| gr-cp-3 | 503 -> 512 (+9) | +15.82 | 48716 -> 51400 (+2684) | +2572.25 | 427 -> 427 (+0) | -0.89 |
+| gr-worker-1 | 533 -> 505 (-28) | -5.36 | 51328 -> 55592 (+4264) | +2350.30 | 505 -> 507 (+2) | +7.12 |
+
+Memory moved within about 50 MiB per node with no monotonic rise. Open FDs were flat. podraft-daemon RSS rose by 2-4 MiB per node, mostly in the first 5-15 minutes, then levelled off (for example worker 51328 -> 55568 KiB by t=626 s, then 55592 KiB from t=1563 s to the end). The harness leak rule covers memory and FDs, not RSS; the RSS rise is reported here for the owner.
+
+### Artifacts
+
+Disk images deleted by the cleanup; 0 disk images remain under `k8-soak/`. Installed base disk SHA-256 `77e2f7ce5db48799824b233d3fcc1e696928f423bec0224dad28c9464c9a7bba`.
+
+- `results.txt` `01b71429ce5d8dfd262f3e50cbaafe5e9a41a7716dfeaaf42bb15c7146794e2b`
+- `samples.csv` `9eabde1838987d0554ff83c07e4b731cccb0a8fea62414fd1ef1d82cc16ea91e`
+- `trend.txt` `28237f3ebea0fc91773822f8e0d3212b1adc61710279a2828a3eb6e270306980`
+- `trend.json` `050b05072a1ac5d9298ddcc329dfe95f2ddea8795d0476b263d4d6e071786388`
+- `base.sha256` `fa6fa8343ba98b5c92b19bea83ac9853562d7cc9a79ceedc1353087e4346f7ef`
+- `grow/results.txt` and `grow.log` `3369cf599f8999c5604291e5faec8a3528b7dd2a434bbdca55b472cdbc6cf859`
+
+## Open findings
+
+- Vulnerability gate: 69 open High or Critical findings on the upstream image (67 userspace, 2 `linux-kernel`: `CVE-2018-14625`, `CVE-2021-3864`).
+- K8a soak failed on the `rpm-ostree-countme.service` failure on `gr-cp-2`.
+- Periodic etcd endpoint health was not recorded during the soak.
+
+## K8b: hardware gates (blocked)
+
+| Gate | Status |
+| --- | --- |
+| Rocky 10 bare-metal host | Blocked: not available in the WSL QEMU/KVM lab |
+| GPU | Blocked: not tested |
+| ARM `aarch64` | Blocked: only x86_64 built and tested |
+| UEFI Secure Boot | Blocked: not tested; images are unsigned dev builds |
+
+## K8c: promotion decision
+
+The promotion decision stays with the owner. Nothing was promoted, and the default Rocky kernel path is unchanged.
+
+## MR description draft (not opened)
+
+**Title:** Experimental upstream Linux 7.3.11 kernel flavor for Artisan OS (K0-K8, not for promotion)
+
+**Summary**
+
+Adds an experimental upstream kernel flavor (`KERNEL_FLAVOR=upstream`) alongside the unchanged default Rocky kernel: verified source and config (K1), RPM packaging (K2), bootc image integration (K3), security and CI isolation (K4), single-VM boot (K5), three-node Hive lifecycle, failure and rollout tests with a lab registry and lab-only key (K6), vulnerability delta, kernel CVE matching fix and benchmarks (K7), and a 1-hour three-node soak plus this decision memo (K8).
+
+**Security**
+
+- 15 owner-approved `not-affected` exceptions for `linux-kernel` 7.3.11 in `security/vulnerability-exceptions-upstream.json`, with evidence, conditions and expiry 2027-06-28.
+- Upstream vulngate still fails: 69 open High or Critical findings (67 userspace, 2 kernel).
+
+**Testing**
+
+- WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.
+- K5, K6 and K7 passed in the lab. K8a soak failed: `DONE failures=5`, one failed unit (`rpm-ostree-countme.service` on `gr-cp-2`, Rocky mirror HTTP 404).
+- `make lint`, `go vet ./...` and `go test -race -cover ./...` passed. Default Rocky `verify-base` passed with the pinned local Rocky base (signature not verified, `BASE_SIGNING_KEY` unset).
+
+**Not covered / blocked**
+
+- Rocky 10 bare metal, GPU, `aarch64`, UEFI Secure Boot.
+
+**Decision**
+
+Promotion is the owner's decision. This change does not promote the upstream kernel.

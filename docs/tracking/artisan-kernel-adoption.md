@@ -25,7 +25,7 @@ In progress, Passed, Failed, Blocked.
 | K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS boot theme failure fixed afterwards, see the boot theme fix section |
 | K6 | Three-node Hive lifecycle and failure tests | K5 | Passed | Passed in the WSL QEMU/KVM lab, criteria 1-10 including the Hive OS rollout, negative signature tests and rollback, with a lab registry and lab-only key (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
 | K7 | Benchmarks and vulnerability delta | K5, K6 | Passed | Passed in the WSL QEMU/KVM lab against owner-approved criteria (2026-12-31): vulnerability delta, kernel CVE matching fix and proof, and 3-run benchmarks completed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
-| K8 | Soak, hardware validation and promotion decision | K6, K7 | Blocked | Blocked: acceptance criteria are not defined in this tracker, ADR 0008, or podman-hive, and real Rocky 10 bare-metal, GPU, ARM and Secure Boot targets are unavailable in WSL |
+| K8 | Soak, hardware validation and promotion decision | K6, K7 | Implemented (K8a harness, decision memo) | K8a Failed: 1-hour soak ended DONE failures=5 because rpm-ostree-countme.service failed on gr-cp-2 (Rocky mirror HTTP 404); all other soak criteria passed. K8b Blocked: Rocky 10 bare metal, GPU, aarch64, Secure Boot. K8c: promotion decision stays with the owner; nothing promoted (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
 
 K0's inventory and documentation are complete. The combined regression check
 and the restorable runtime baseline remain outstanding, so this does not close
@@ -680,7 +680,7 @@ The install image A differs from `5c1489f0` because it carries the lab public ke
 
 `make test-kernel-cluster` with the rollout inputs, 00:11-00:33, `LAB=/var/tmp/artisan-kernel-7.3.11/k6-full`. Result: `DONE failures=0`, exit 0.
 
-An earlier attempt at 23:56 was stopped because of a quoting bug in the test script's policy check and its rollout status parsing (jq expressions lost their `\` escapes). The bug was in the test script only, not in the images or trust. It was fixed and the run was repeated from scratch.
+An earlier attempt at 23:56 was stopped because of a quoting bug in the test script's policy check and its rollout status parsing (jq expressions lost their `` escapes). The bug was in the test script only, not in the images or trust. It was fixed and the run was repeated from scratch.
 
 | Criterion | Result | Evidence |
 | --- | --- | --- |
@@ -804,6 +804,35 @@ Owner approved adding the 15 `not-affected` CVEs to `security/vulnerability-exce
 - **After (15 approved exceptions):** `FAILED: 69 open High or Critical findings` (67 userspace + 2 `linux-kernel` [`CVE-2018-14625`, `CVE-2021-3864`]; 15 `linux-kernel` findings excused, 0 unused exceptions), exit 1.
 
 ## K8 - Soak, hardware validation and promotion decision
+
+Status: **K8a Failed** (soak), **K8b Blocked** (hardware), **K8c owner decision** (nothing promoted). Nothing pushed, merged, tagged, published or promoted, and no MR opened.
+
+Owner approved the K8 criteria on 2026-12-31 at 07:37 SAST (Africa/Johannesburg, UTC+2): K8a `make test-kernel-soak` with a 1-hour soak, K8b record hardware gates as blocked, K8c promotion stays with the owner. Decision memo and MR description draft: `docs/tracking/artisan-kernel-k8-decision.md`. **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.**
+
+### K8a - 1-hour three-node Hive soak
+
+- Harness: `make test-kernel-soak` (`tests/kvm/kernel-soak.sh`) reuses `tests/kvm/cluster/grow.sh` with `KEEP_GUESTS=1`; contract tests in `internal/kernelcontract/k8_test.go`. Continuous `podman run --rm alpine:3.22` churn on `gr-worker-1`; samples every 300 s of etcd voters, Hive Ready on the control-plane nodes, SELinux, AVC denials, kernel oops/WARN, taint, failed units, memory, podraft RSS and open FDs. Disk images deleted at the end; logs and hashes kept.
+- Image: `localhost/artisan/os-upstream@sha256:5c1489f0da4187dafad900a36291aca5d19ac65bb5bd941e1e44367992e0aa40`. `LAB=/var/tmp/artisan-kernel-7.3.11/k8-soak`.
+- An earlier launch at 07:45 SAST was killed when the WSL distro stopped during disk installation, before the timed soak. Relaunched from scratch at 07:52 SAST.
+- Bring-up 07:52-08:02 SAST: grow.sh exit 0, 68 PASS, 0 FAIL. Timed soak 08:03:12-09:03:24 SAST (3,613 s).
+- Result: **`DONE failures=5 churn_ok=229 churn_fail=0`**, exit 2. **Failed.**
+- The 5 failures are one failed unit on `gr-cp-2`: `rpm-ostree-countme.service` failed at 08:44:58 SAST (`rpm-ostree countme` got HTTP 404 from `mirrors.rockylinux.org`), seen at t=2814, 3126, 3438 and 3613 s and at the final check.
+- Passed: bring-up, etcd three voters at all 13 samples, control-plane Ready, SELinux enforcing, 0 AVC, 0 kernel oops/WARN, taint 0, churn 229/0, kernel `7.3.11-artisan.1.x86_64` on all nodes, memory/FD trend stable by the harness rule.
+- Trend first -> last (slope per hour): memory MiB gr-cp-1 553 -> 530 (+11.02/h), gr-cp-2 492 -> 541 (+28.83/h), gr-cp-3 503 -> 512 (+15.82/h), gr-worker-1 533 -> 505 (-5.36/h). podraft RSS KiB gr-cp-1 45976 -> 48088 (+1392/h), gr-cp-2 46172 -> 48532 (+1031/h), gr-cp-3 48716 -> 51400 (+2572/h), gr-worker-1 51328 -> 55592 (+2350/h); RSS rose early and then levelled off. Open FDs gr-cp-1 425 -> 425, gr-cp-2 427 -> 427, gr-cp-3 427 -> 427, gr-worker-1 505 -> 507.
+- Gap: `etcdctl endpoint health` was not sampled during the soak (only voter membership); grow.sh checked endpoint health at bring-up.
+- Base disk SHA-256 `77e2f7ce5db48799824b233d3fcc1e696928f423bec0224dad28c9464c9a7bba`; `results.txt` `01b71429ce5d8dfd262f3e50cbaafe5e9a41a7716dfeaaf42bb15c7146794e2b`; `samples.csv` `9eabde1838987d0554ff83c07e4b731cccb0a8fea62414fd1ef1d82cc16ea91e`. 0 disk images remain.
+
+- Host checks (2026-12-31): `make lint` passed, `go vet ./...` passed, `go test -race -cover ./...` passed (`internal/kernelcontract` ok; new code is shell and contract tests), default Rocky `verify-base` passed (`localhost/artisan/rocky-bootc@sha256:07763d627c731043345e57975e6c0a1debcd2190dd679f2a3320917f2bd620c6`, signature not verified because `BASE_SIGNING_KEY` is unset). Plain `make verify-base` stops because `manifests/base.env` leaves `BASE_IMAGE` unpinned by design.
+
+### K8b - Hardware gates
+
+Blocked: Rocky 10 bare metal, GPU, ARM `aarch64`, and UEFI Secure Boot. None is available in the WSL QEMU/KVM lab.
+
+### K8c - Promotion decision
+
+The promotion decision stays with the owner. Nothing was promoted; the default Rocky kernel path is unchanged.
+
+### Earlier K8 status (before owner-approved criteria)
 
 Status: **Blocked**, not implemented. Nothing pushed, merged, tagged, published, or promoted.
 
