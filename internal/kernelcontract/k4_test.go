@@ -320,8 +320,12 @@ func TestUpstreamVulnerabilityExceptionsFileIsCleanK4(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to parse security/vulnerability-exceptions-upstream.json: %v", err)
 	}
-	if len(excs) != 0 {
-		t.Errorf("expected 0 pre-existing exceptions for upstream kernel, got %d", len(excs))
+	for _, e := range excs {
+		for _, pkg := range e.Packages {
+			if pkg == "kernel" || pkg == "kernel-core" || pkg == "kernel-modules" || pkg == "kernel-modules-core" {
+				t.Errorf("Rocky kernel package %q must not appear in upstream exceptions", pkg)
+			}
+		}
 	}
 }
 

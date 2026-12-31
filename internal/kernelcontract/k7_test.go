@@ -99,7 +99,14 @@ func TestK7WiringAndNoExceptionsAdded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(exc), "\"exceptions\": []") {
-		t.Errorf("security/vulnerability-exceptions-upstream.json must remain empty (no exceptions added)")
+	for _, forbidden := range []string{"CVE-2018-14625", "CVE-2021-3864", "\"kernel-core\""} {
+		if strings.Contains(string(exc), forbidden) {
+			t.Errorf("security/vulnerability-exceptions-upstream.json must not contain %s", forbidden)
+		}
+	}
+	for _, want := range []string{"CVE-2016-3699", "CVE-2019-14899", "CVE-2021-20194", "CVE-2023-6610"} {
+		if !strings.Contains(string(exc), want) {
+			t.Errorf("security/vulnerability-exceptions-upstream.json missing approved exception %s", want)
+		}
 	}
 }

@@ -795,6 +795,14 @@ All 17 matched 7.3.11 because NVD has unbounded CPE version ranges (16 with `non
 | CVE-2023-6535 | Fixed upstream (stale NVD range) | 6.8-rc1 (`efa56305`, `0849a544`, `9a1abc24`) | `CONFIG_NVME_TCP=m` built; fixed in 6.8 | not-affected |
 | CVE-2023-6610 | Fixed upstream + not applicable | 6.7+ (`567320c4`) | `CONFIG_CIFS=m`, `# CONFIG_CIFS_DEBUG2 is not set` | not-affected |
 
+#### Owner-approved upstream kernel exceptions and vulngate rerun (2026-12-31, SAST)
+
+Owner approved adding the 15 `not-affected` CVEs to `security/vulnerability-exceptions-upstream.json` (dated 2026-12-31, expiring 2027-06-28, scoped to package `linux-kernel` version `7.3.11`, with `requires` on `rp_filter = 1` for `CVE-2019-14899`, `CONFIG_HARDENED_USERCOPY=y` for `CVE-2021-20194`, `CONFIG_SECURITY_LOCKDOWN_LSM=y` for `CVE-2016-3699`, `CONFIG_RANDOMIZE_BASE=y` for `CVE-2023-3640`, `# CONFIG_SMB_SERVER is not set` for `CVE-2023-39179`/`39180`, `# CONFIG_CIFS_DEBUG2 is not set` for `CVE-2023-6610`, and `absent_modules` for `dccp`, `smc`, `rose`, `ksmbd`). `CVE-2018-14625` and `CVE-2021-3864` were **not** added. `security/vulnerability-exceptions.json` (Rocky) is untouched.
+
+- **Same Grype DB:** schema `v6.1.11`, built `2026-12-30 08:20:26 SAST` (`2026-12-30T06:20:26Z`).
+- **Before (empty upstream exceptions):** `FAILED: 84 open High or Critical findings` (67 userspace + 17 `linux-kernel`), exit 1.
+- **After (15 approved exceptions):** `FAILED: 69 open High or Critical findings` (67 userspace + 2 `linux-kernel` [`CVE-2018-14625`, `CVE-2021-3864`]; 15 `linux-kernel` findings excused, 0 unused exceptions), exit 1.
+
 ## K8 - Soak, hardware validation and promotion decision
 
 Status: **Blocked**, not implemented. Nothing pushed, merged, tagged, published, or promoted.
