@@ -24,6 +24,7 @@ case "${1:-}" in
     require_tool podman
     [[ -s "$OUT/sbom.syft.json" ]] || die "no SBOM to scan (run make sbom)"
     vulngate_args=(-root "$ROOT" -out "$OUT" -arch "$ARCH")
+    scan_sbom="$OUT/sbom.syft.json"
     if [[ "$KERNEL_FLAVOR" == "upstream" ]]; then
       exceptions_file="${VULN_EXCEPTIONS_FILE:-$ROOT/security/vulnerability-exceptions-upstream.json}"
       [[ -f "$exceptions_file" ]] || die "upstream vulnerability exceptions file not found: $exceptions_file"
@@ -31,8 +32,13 @@ case "${1:-}" in
         die "upstream flavor refuses Rocky vulnerability exceptions file ($ROOT/security/vulnerability-exceptions.json); evaluate upstream findings with their own evidence (ADR 0008)"
       fi
       vulngate_args+=(-exceptions "$exceptions_file")
+      # Remove only the artisan-kernel-core -> linux-kernel ownership overlap so
+      # Grype matches the custom upstream kernel against NVD CPEs while keeping
+      # Rocky userspace RPM ownership filtering intact.
+      scan_sbom="$OUT/sbom.upstream-scan.syft.json"
+      (cd "$ROOT" && go run ./cmd/artisan-kernel-delta prepare-sbom -in "$OUT/sbom.syft.json" -out "$scan_sbom")
     fi
-    grype "sbom:$OUT/sbom.syft.json" --config "$ROOT/security/grype.yaml" -o json >"$OUT/vulnerabilities.json"
+    grype "sbom:$scan_sbom" --config "$ROOT/security/grype.yaml" -o json >"$OUT/vulnerabilities.json"
     # Every kernel module of the image, loadable or built in, for exceptions that
     # rest on one not being there. Assert exactly one kernel directory without
     # wildcard ambiguity.

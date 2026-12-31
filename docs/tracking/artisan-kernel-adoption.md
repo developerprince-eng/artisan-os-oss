@@ -24,7 +24,7 @@ In progress, Passed, Failed, Blocked.
 | K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: isolation tests, ShellCheck and zstd base lint passed; live upstream scan ran and the vulnerability gate FAILED (67 open High or Critical findings, none excused) |
 | K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS boot theme failure fixed afterwards, see the boot theme fix section |
 | K6 | Three-node Hive lifecycle and failure tests | K5 | Passed | Passed in the WSL QEMU/KVM lab, criteria 1-10 including the Hive OS rollout, negative signature tests and rollback, with a lab registry and lab-only key (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
-| K7 | Benchmarks and vulnerability delta | K5, K6 | Blocked | Blocked: acceptance criteria are not defined in this tracker, ADR 0008, or the podman-hive checkout, and the original plan document is not available |
+| K7 | Benchmarks and vulnerability delta | K5, K6 | Passed | Passed in the WSL QEMU/KVM lab against owner-approved criteria (2026-12-31): vulnerability delta, kernel CVE matching fix and proof, and 3-run benchmarks completed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
 | K8 | Soak, hardware validation and promotion decision | K6, K7 | Not started | Not started |
 
 K0's inventory and documentation are complete. The combined regression check
@@ -713,3 +713,58 @@ Checked on 2026-12-31 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kerne
 - Requirement to unblock: the K7 acceptance criteria from the plan, or criteria approved by the owner.
 
 Cleanup on the same day: the lab registry container `artisan-k6-lab-registry` was stopped and removed; its data in `/var/tmp/artisan-kernel-7.3.11/lab-registry/` and the lab keys in `lab-keys/` were kept. `/var/tmp/artisan-kernel-7.3.11/theme-diag/` (32 files, 23,406,093,379 bytes apparent size, 3.5 GiB on disk) was deleted after its file list and SHA-256 hashes were recorded. Nothing else was deleted.
+
+### K7 owner-approved criteria and results (2026-12-31, SAST)
+
+Owner approved K7 criteria on 2026-12-31 at 04:08 SAST (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11`. **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.** Nothing signed, pushed, merged, tagged, published or promoted; no vulnerability exceptions added; K8 not started.
+
+#### Images compared
+
+- **Default Rocky OS image:** `host18.example.internal/artisan/os@sha256:773fbe22ddb070c250387f4a030c0e885721a36662e45d297cc95b265d422522` (`0.2.2-enrollagain`, current default Rocky Artisan OS image from `main` HEAD `68638ff`, kernel `6.12.0-264.29.1.el10_3.x86_64`, no lab keys; full OS image rather than bare `rocky-bootc` base).
+- **Upstream 7.3.11 candidate:** `localhost/artisan/os-upstream@sha256:5c1489f0da4187dafad900a36291aca5d19ac65bb5bd941e1e44367992e0aa40` (`0.2.0-upstream-k7.3.11-candidate`, kernel `7.3.11-artisan.1.x86_64`, shipped-style candidate without lab keys).
+
+#### Owner-approved criteria
+
+- **A. Vulnerability delta:** scan both images with the same Grype DB (record schema/build time); list High/Critical findings added and removed plus totals; diagnose and fix K4's 0 kernel matches with a sanctioned fix and prove it on a known kernel CVE; add zero vulnerability exceptions.
+- **B. Benchmarks (3 runs each, medians and raw values, same VM sizing):** UEFI and BIOS boot time (`systemd-analyze`), idle memory after boot, local container start time (`podman run`), disk sequential throughput (`dd`), guest<->host TCP throughput (`python3`).
+- **C. Reproducibility and gates:** reproducible `make test-kernel-bench` target and `tests/kvm/kernel-bench.sh`, contract tests, `make lint`, `go vet`, `go test -race -cover` (>=90% on new Go code), default Rocky `verify-base`, disk image cleanup (keep logs/hashes), update tracker, commit, no push, stop before K8.
+
+#### A. Vulnerability delta and kernel CVE matching fix
+
+- **Grype DB:** schema `v6.1.11`, built `2026-12-30 08:20:26 SAST` (`2026-12-30T06:20:26Z`), checksum `sha256:6e65f39f5f7d065759e0740004276fe2db30208feae749baeb7a422c10e191df`, `GRYPE_DB_AUTO_UPDATE=false`.
+- **Root cause of K4 0 kernel matches:** Syft emits an `ownership-by-file-overlap` relationship from `artisan-kernel-core` (`distro=rocky-10.3`) to `linux-kernel` (`/usr/lib/modules/.../vmlinuz`). Grype's ownership-overlap filter suppresses NVD CPE matches on `linux-kernel` because Rocky's feed lists both fixed and not-fixed RPMs, and then finds 0 matches for `artisan-kernel-core` because it is not a Rocky RPM. In addition, the `-artisan.1.x86_64` suffix on `linux-kernel` can miss exact NVD CPE version bounds.
+- **Sanctioned fix (`internal/kerneldelta`, `cmd/artisan-kernel-delta`, `scripts/sbom-scan-sign.sh`):** for `KERNEL_FLAVOR=upstream` only (default Rocky path untouched), `prepare-sbom` removes only the `artisan-kernel-core -> linux-kernel` `ownership-by-file-overlap` relationship (preserving all Rocky userspace RPM ownership filtering) and normalizes `linux-kernel`'s version/CPE/purl to clean upstream `X.Y.Z` (`cpe:2.3:o:linux:linux_kernel:7.3.11:*:*:*:*:*:*:*`).
+- **Proof with a known kernel CVE:** on a synthetic `6.6.1-artisan.1.x86_64` Syft SBOM with `ownership-by-file-overlap`, raw Grype returned `0` matches; after `prepare-sbom`, Grype returned `11,937` matches including `CVE-2024-1086` (High, netfilter `nf_tables` UAF).
+- **Totals:**
+  - Rocky (`0.2.2-enrollagain`): `32,704` total (`4` Critical, `1,448` High, `23,038` Medium, `8,192` Low, `12` Negligible, `10` Unknown; `31,512` kernel matches; `1,434` unique High/Critical).
+  - Upstream (`7.3.11`): `1,219` total (`2` Critical, `95` High, `757` Medium, `363` Low, `0` Negligible, `2` Unknown; `67` kernel matches [0 Critical, 17 High, 45 Medium, 5 Low]; `94` unique High/Critical).
+- **High/Critical delta:**
+  - **Added (17):** `0` Critical, `17` High, all NVD CPE matches on `linux-kernel` 7.3.11 (`CVE-2016-3699`, `CVE-2017-6264`, `CVE-2018-10902`, `CVE-2018-14625`, `CVE-2019-14899`, `CVE-2020-16119`, `CVE-2020-1749`, `CVE-2021-20194`, `CVE-2021-3864`, `CVE-2022-0400`, `CVE-2022-1247`, `CVE-2022-3636`, `CVE-2023-3640`, `CVE-2023-39179`, `CVE-2023-39180`, `CVE-2023-6535`, `CVE-2023-6610`); `0` userspace High/Critical added.
+  - **Removed (1,357):** `1,344` Rocky kernel RPM findings (`336` unique High CVEs across `kernel`, `kernel-core`, `kernel-modules`, `kernel-modules-core`) plus `13` userspace Go `stdlib` findings from `go1.26.3` (`Critical`: `GO-2026-6612`; `High`: `GO-2026-5026`, `GO-2026-5037`, `GO-2026-5972`, `GO-2026-6090`, `GO-2026-6603`, `GO-2026-6605`, `GO-2026-6607`, `GO-2026-6608`, `GO-2026-6610`, `GO-2026-6611`, `GO-2026-6613`, `GO-2026-6617`).
+  - **Common (77):** unchanged userspace High/Critical findings.
+- **Exceptions:** none added (`security/vulnerability-exceptions-upstream.json` remains empty).
+
+#### B. Benchmarks (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate)
+
+Same VM sizing for both images: `-enable-kvm -cpu host -m 4096 -smp 4`, virtio-blk + virtio-net-pci, 20G ext4 disk, 3 fresh overlay boots per firmware. SELinux was `Enforcing` on all 12 boots.
+
+| Metric | Rocky median | Rocky raw (3 runs) | Upstream median | Upstream raw (3 runs) |
+| --- | --- | --- | --- | --- |
+| UEFI boot (`systemd-analyze`, s) | 7.313 | 14.997, 6.776, 7.313 | 5.936 | 13.15, 5.799, 5.936 |
+| BIOS boot (`systemd-analyze`, s) | 6.469 | 7.094, 6.469, 6.357 | 5.975 | 5.824, 5.975, 6.035 |
+| Idle memory used (MiB, 5s post-boot) | 441.08 | 439.96, 454.79, 441.08 | 467.49 | 476.74, 467.49, 464.82 |
+| Container start (`alpine:3.22`, ms) | 290.8 | 290.8, 289.14, 292.74 | 273.61 | 286.43, 263.79, 273.61 |
+| Disk seq write (`dd` 256 MiB, MiB/s) | 851.19 | 793.45, 851.19, 953.27 | 1009.2 | 1080.11, 976.4, 1009.2 |
+| Disk seq read (`dd` 256 MiB, MiB/s) | 3673.87 | 3673.87, 3887.79, 3515.97 | 4679.57 | 4731.94, 4633.5, 4679.57 |
+| Network guest->host TCP (128 MiB, Mbps) | 3409.6 | 3409.6, 3374.23, 3421.6 | 3203.27 | 3086.27, 3345.01, 3203.27 |
+| Network host->guest TCP (128 MiB, Mbps) | 5446.68 | 6029.04, 5446.68, 5022.73 | 6729.85 | 6908.12, 6729.85, 6396.36 |
+
+#### C. Verification, artifacts and cleanup
+
+- Harness: `make test-kernel-bench` (`tests/kvm/kernel-bench.sh`), `LAB=/var/tmp/artisan-kernel-7.3.11/k7-bench`, `DONE failures=0`, exit 0.
+- Disk hashes (disks deleted after run; 0 disk images remain under `k7-bench/`):
+  - Rocky: `disk.raw` `fc4d16e147815cfb53941b9f6bda4db2f7c6844a5d071e0bef4da78cb9bc195d`, `disk.qcow2` `83b86f4066522575635f21cc8ad6ff9f90610f1823b20980603187b78ec4fbc7`.
+  - Upstream: `disk.raw` `c2faacbef4aa8c79ec46973db49e9e14dfca92c7e86c5a55388c851e8c6cc426`, `disk.qcow2` `accfb5eb74840a904e71fa6ca7c3991ea36381c3ab2f464096fff2d2693c6cf8`.
+- Evidence hashes: `results.txt` `5dd379411da7c70e17774dae91c4089fda6662b3fd418cd709dbb5cedca4262c`, `delta.json` `3adf78538696dd86077b3d624a8e2cf8315f6c80783703af9719ab08e8d4e291`, `delta.txt` `af9a3ba75d1c9934f00bf68f5e76f5f4baa005254aa94c0340dcb4d1514c97a0`, `summary.json` `a0e93c0c01942508f3e4ab5c26e3d2c9f1460b809907e454f930f6c810d7d24a`, `summary.txt` `310ec2bf5fba79cb9d2c1d4cd3d3ff0ff3a8a600af5657a1397707db4b50b3eb`.
+- Host checks: `make lint` (0 warnings), `go vet ./...`, `go test -race -cover ./...` (`internal/kerneldelta` 94.9%, `cmd/artisan-kernel-delta` 94.4%, `internal/kernelcontract` pass), default Rocky `verify-base` passed.
+- Not covered (blocked until real hardware/targets): Rocky 10 bare-metal host gates, GPU, ARM (`aarch64`), and Secure Boot.
