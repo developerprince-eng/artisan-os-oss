@@ -768,3 +768,29 @@ Same VM sizing for both images: `-enable-kvm -cpu host -m 4096 -smp 4`, virtio-b
 - Evidence hashes: `results.txt` `5dd379411da7c70e17774dae91c4089fda6662b3fd418cd709dbb5cedca4262c`, `delta.json` `3adf78538696dd86077b3d624a8e2cf8315f6c80783703af9719ab08e8d4e291`, `delta.txt` `af9a3ba75d1c9934f00bf68f5e76f5f4baa005254aa94c0340dcb4d1514c97a0`, `summary.json` `a0e93c0c01942508f3e4ab5c26e3d2c9f1460b809907e454f930f6c810d7d24a`, `summary.txt` `310ec2bf5fba79cb9d2c1d4cd3d3ff0ff3a8a600af5657a1397707db4b50b3eb`.
 - Host checks: `make lint` (0 warnings), `go vet ./...`, `go test -race -cover ./...` (`internal/kerneldelta` 94.9%, `cmd/artisan-kernel-delta` 94.4%, `internal/kernelcontract` pass), default Rocky `verify-base` passed.
 - Not covered (blocked until real hardware/targets): Rocky 10 bare-metal host gates, GPU, ARM (`aarch64`), and Secure Boot.
+
+#### Review of the 17 High kernel CVEs on `linux-kernel` 7.3.11 (2026-12-31, SAST)
+
+Machine-readable record: `security/kernel-cve-review-upstream.json`. Reviewed against NVD/CVE.org, Red Hat Security Data API, Debian Security Tracker, Ubuntu CVE Tracker, the K1 config (`kernel/configs/x86_64.config`, SHA-256 `5bd9c2e3...`), and the Linux 7.3.11 source tree. **Zero exceptions were added to `security/vulnerability-exceptions-upstream.json`** (owner approval required before adding any exception).
+
+All 17 matched 7.3.11 because NVD has unbounded CPE version ranges (16 with `none`, 1 with `> 5.2`). None is confirmed affected on 7.3.11 with the K1 config:
+
+| CVE | Verdict | Fix version / commit | K1 config & 7.3.11 relevance | Exception candidate |
+| --- | --- | --- | --- | --- |
+| CVE-2016-3699 | Fixed upstream (stale NVD range) | pre-4.6 (`a4a5ed28`; Lockdown LSM) | `CONFIG_SECURITY_LOCKDOWN_LSM=y`; Secure Boot not tested | not-affected |
+| CVE-2017-6264 | Not applicable | N/A (NVIDIA Android Tegra) | `gm20b_clk_throt_set_cdev_state` absent from 7.3.11 | not-affected |
+| CVE-2018-10902 | Fixed upstream (stale NVD range) | 4.18-rc6 (`39675f7a`) | `CONFIG_SND_RAWMIDI=m` built; fixed in 4.18 | not-affected |
+| CVE-2018-14625 | Fixed upstream (commit unconfirmed) | 4.19/4.20 era (NVD 429, Ubuntu 504) | `CONFIG_VSOCKETS=m`, `CONFIG_VIRTIO_VSOCKETS=m` | confirm commit first |
+| CVE-2019-14899 | Disputed / mitigated | No kernel fix (VPN side channel) | Mitigated by `90-artisan.conf` (`rp_filter = 1`) | not-affected (mitigated) |
+| CVE-2020-16119 | Fixed upstream + not applicable | 5.x (`d9ea761f`); `net/dccp` removed | `CONFIG_IP_DCCP` absent; `net/dccp` absent in 7.3.11 | not-affected |
+| CVE-2020-1749 | Fixed upstream (stale NVD range) | 5.6 (`6c8991f4`) | `CONFIG_VXLAN=m`, `CONFIG_GENEVE=m`, `CONFIG_XFRM=y` | not-affected |
+| CVE-2021-20194 | Not applicable (config-gated) | Requires `HARDENED_USERCOPY` unset | `CONFIG_HARDENED_USERCOPY=y`, `_DEFAULT_ON=y` | not-affected |
+| CVE-2021-3864 | Unknown / no upstream fix | None merged (RH Moderate) | Core cred/dumpable; mitigated by default `core_pattern` | accepted-risk only / keep open |
+| CVE-2022-0400 | Not applicable + disputed | Disputed non-issue (Debian) | `CONFIG_SMC` absent (`net/smc` not built) | not-affected |
+| CVE-2022-1247 | Not applicable | N/A (`net/rose` removed in 7.3.11) | `CONFIG_ROSE` absent; `net/rose` absent in 7.3.11 | not-affected |
+| CVE-2022-3636 | Fixed upstream + not applicable | Pre-release net-next (`17a5f6a7`) | `CONFIG_NET_MEDIATEK_SOC` absent | not-affected |
+| CVE-2023-3640 | Fixed upstream (stale NVD range) | 6.2+ (CVE-2023-0597 CEA rand) | `CONFIG_RANDOMIZE_BASE=y`; `init_cea_offsets()` in 7.3.11 | not-affected |
+| CVE-2023-39179 | Fixed upstream + not applicable | 6.5-rc4 (`e202a1e8`) | `# CONFIG_SMB_SERVER is not set` (`ksmbd` not built) | not-affected |
+| CVE-2023-39180 | Fixed upstream + not applicable | 6.5-rc4 (`e202a1e8`) | `# CONFIG_SMB_SERVER is not set` (`ksmbd` not built) | not-affected |
+| CVE-2023-6535 | Fixed upstream (stale NVD range) | 6.8-rc1 (`efa56305`, `0849a544`, `9a1abc24`) | `CONFIG_NVME_TCP=m` built; fixed in 6.8 | not-affected |
+| CVE-2023-6610 | Fixed upstream + not applicable | 6.7+ (`567320c4`) | `CONFIG_CIFS=m`, `# CONFIG_CIFS_DEBUG2 is not set` | not-affected |
