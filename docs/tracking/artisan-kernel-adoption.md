@@ -25,7 +25,7 @@ In progress, Passed, Failed, Blocked.
 | K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS boot theme failure fixed afterwards, see the boot theme fix section |
 | K6 | Three-node Hive lifecycle and failure tests | K5 | Passed | Passed in the WSL QEMU/KVM lab, criteria 1-10 including the Hive OS rollout, negative signature tests and rollback, with a lab registry and lab-only key (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
 | K7 | Benchmarks and vulnerability delta | K5, K6 | Passed | Passed in the WSL QEMU/KVM lab against owner-approved criteria (2026-12-31): vulnerability delta, kernel CVE matching fix and proof, and 3-run benchmarks completed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
-| K8 | Soak, hardware validation and promotion decision | K6, K7 | Not started | Not started |
+| K8 | Soak, hardware validation and promotion decision | K6, K7 | Blocked | Blocked: acceptance criteria are not defined in this tracker, ADR 0008, or podman-hive, and real Rocky 10 bare-metal, GPU, ARM and Secure Boot targets are unavailable in WSL |
 
 K0's inventory and documentation are complete. The combined regression check
 and the restorable runtime baseline remain outstanding, so this does not close
@@ -794,3 +794,15 @@ All 17 matched 7.3.11 because NVD has unbounded CPE version ranges (16 with `non
 | CVE-2023-39180 | Fixed upstream + not applicable | 6.5-rc4 (`e202a1e8`) | `# CONFIG_SMB_SERVER is not set` (`ksmbd` not built) | not-affected |
 | CVE-2023-6535 | Fixed upstream (stale NVD range) | 6.8-rc1 (`efa56305`, `0849a544`, `9a1abc24`) | `CONFIG_NVME_TCP=m` built; fixed in 6.8 | not-affected |
 | CVE-2023-6610 | Fixed upstream + not applicable | 6.7+ (`567320c4`) | `CONFIG_CIFS=m`, `# CONFIG_CIFS_DEBUG2 is not set` | not-affected |
+
+## K8 - Soak, hardware validation and promotion decision
+
+Status: **Blocked**, not implemented. Nothing pushed, merged, tagged, published, or promoted.
+
+Checked on 2026-12-31 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11` at `f5a53a4`.
+
+- This tracker names K8 only as "Soak, hardware validation and promotion decision" (depends on K6 and K7). It does not define soak duration, workload profile, hardware validation targets, or promotion/decision criteria.
+- ADR 0008 says to track each gate from K0 to K8 in this tracker and requires a separate, explicit owner decision before adopting the upstream kernel, but defines no K8 acceptance criteria.
+- The podman-hive checkout was checked read-only and has no K8 criteria.
+- Hardware gates (real Rocky 10 bare-metal host, GPU, ARM `aarch64`, UEFI Secure Boot) cannot be satisfied in WSL QEMU/KVM.
+- Requirement to unblock: owner approval of K8 acceptance criteria (or split into a WSL soak + review-prep slice vs. real-hardware validation slice) and access to the target hardware for hardware gates.
