@@ -8,7 +8,8 @@ Date: 2026-12-31 (Africa/Johannesburg, SAST, UTC+2). Branch `feat/artisan-kernel
 
 - K0-K7 are implemented and validated in the WSL QEMU/KVM lab (K0 keeps its recorded baseline caveats; K4's gate failed on open findings).
 - The 15 owner-approved `not-affected` upstream kernel CVEs are exceptions in `security/vulnerability-exceptions-upstream.json`. The upstream vulnerability gate still **FAILS**: 69 open High or Critical findings (67 userspace + 2 `linux-kernel`).
-- **K8a soak: FAILED.** The 1-hour three-node Hive soak ended `DONE failures=5`. All failures are one failed systemd unit on `gr-cp-2`: `rpm-ostree-countme.service` (weekly Rocky mirror "count me" reporting) failed at 08:44:58 SAST because `mirrors.rockylinux.org` returned HTTP 404, and it stayed failed. Every other soak criterion passed.
+- **K8a first soak: FAILED.** The 1-hour three-node Hive soak ended `DONE failures=5`. All failures are one failed systemd unit on `gr-cp-2`: `rpm-ostree-countme.service` (weekly Rocky mirror "count me" reporting) failed at 08:44:58 SAST because `mirrors.rockylinux.org` returned HTTP 404, and it stayed failed. Every other soak criterion passed.
+- **K8a rerun (after the owner-approved countme fix, new image `sha256:3576a6d4...`): PASSED.** `DONE failures=0 churn_ok=230 churn_fail=0`, with etcd endpoint health and worker Ready sampled. See the rerun section.
 - **K8b:** Rocky 10 bare metal, GPU, `aarch64` and UEFI Secure Boot are **blocked** (no such hardware or target available in the WSL lab).
 - **K8c:** the promotion decision stays with the owner. Nothing was promoted.
 
@@ -24,11 +25,11 @@ Date: 2026-12-31 (Africa/Johannesburg, SAST, UTC+2). Branch `feat/artisan-kernel
 | K5 Single-VM installation and boot | Passed: UEFI and BIOS boots; BIOS boot theme fixed afterwards | tracker K5 |
 | K6 Three-node Hive lifecycle and failure tests | Passed, criteria 1-10 including rollout, negative signature tests and rollback, with lab registry and lab-only key (`c4cbb6c`) | tracker K6 retest |
 | K7 Benchmarks and vulnerability delta | Passed against owner-approved criteria (`f06230c`); 17-CVE review (`f5a53a4`); 15 exceptions (`27b8b33`) | tracker K7 |
-| K8a 1-hour soak | **Failed**: `DONE failures=5` (one failed unit on `gr-cp-2`) | this memo, K8a section |
+| K8a 1-hour soak | First run **failed**: `DONE failures=5` (one failed unit on `gr-cp-2`); rerun after the countme fix **passed**: `DONE failures=0` | this memo, K8a sections |
 | K8b Hardware gates | Blocked | K8b section |
 | K8c Promotion decision | Owner decision; nothing promoted | K8c section |
 
-Candidate image for K6-K8: `localhost/artisan/os-upstream@sha256:5c1489f0da4187dafad900a36291aca5d19ac65bb5bd941e1e44367992e0aa40` (`0.2.0-upstream-k7.3.11-candidate`, kernel `7.3.11-artisan.1.x86_64`).
+Candidate image for K6-K8 and the first K8a soak: `localhost/artisan/os-upstream@sha256:5c1489f0da4187dafad900a36291aca5d19ac65bb5bd941e1e44367992e0aa40` (`0.2.0-upstream-k7.3.11-candidate`, kernel `7.3.11-artisan.1.x86_64`).
 Rocky baseline for K7: `host18.example.internal/artisan/os@sha256:773fbe22ddb070c250387f4a030c0e885721a36662e45d297cc95b265d422522` (`0.2.2-enrollagain`, kernel `6.12.0-264.29.1.el10_3.x86_64`).
 
 ## Vulnerability delta, CVE review and exceptions
@@ -119,8 +120,71 @@ Disk images deleted by the cleanup; 0 disk images remain under `k8-soak/`. Insta
 ## Open findings
 
 - Vulnerability gate: 69 open High or Critical findings on the upstream image (67 userspace, 2 `linux-kernel`: `CVE-2018-14625`, `CVE-2021-3864`).
-- K8a soak failed on the `rpm-ostree-countme.service` failure on `gr-cp-2`.
-- Periodic etcd endpoint health was not recorded during the soak.
+- First K8a soak failed on the `rpm-ostree-countme.service` failure on `gr-cp-2`; the rerun on the fixed image passed.
+- The default Rocky images carry the same countme defect; a shared fix needs owner approval.
+
+
+## K8a rerun after the rpm-ostree countme fix (2026-12-31, SAST)
+
+Owner approved at 09:32 SAST: "Fix the rpm-ostree countme config in the image and rerun the 1-hour soak". **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.**
+
+### Root cause
+
+- The failed requests in the first soak were `https://mirrors.rockylinux.org/metalink?arch=x86_64&repo=BaseOS-10.3$rltype&countme=1` (and AppStream, extras): `$releasever` was replaced by `10.3`, but `$rltype` stayed literal.
+- `/etc/dnf/vars/rltype` is **not missing**. It exists in the upstream OS image `sha256:5c1489f0...`, the upstream base `sha256:2a9d47ad...`, the default Rocky OS image `sha256:773fbe22...` and the Rocky base `sha256:07763d62...`. In all four it is owned by `rocky-repos-10.3-1.1.el10`, is 1 byte (a single newline), and its SHA-256 `01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b` matches the RPM's recorded digest, so it is the file Rocky ships. An empty value means the stable release type.
+- The repo files and `/etc/dnf/vars/rltype` come from `rocky-repos`, which both `image/base/artisan-base.yaml` and `image/base/artisan-base-upstream.yaml` install. Nothing in the repository's rootfs or manifests writes `/etc/dnf/vars` or the repo files.
+- What keeps `$rltype` literal is rpm-ostree's own countme implementation. In rpm-ostree 2026.3 (`rust/src/countme/repo.rs`), `Repo::metalink()` replaces only `$releasever` (with `VERSION_ID` from os-release) and `$basearch`. It never reads `/etc/dnf/vars`, so any other dnf variable stays as written. Upstream issue coreos/rpm-ostree#3241 records the same class of problem for `$stream`.
+- `scripts/check-countme-metalink.sh` applies the same substitution to an image's repo files. Before the fix it reported `UNRESOLVED` for extras, baseos and appstream (`...repo=BaseOS-10.3$rltype&countme=1`) on all four images above, exit 1. So the default Rocky images carry the same defect.
+
+
+### Fix and scope
+
+- Change: `image/base/Containerfile.upstream` (upstream base only) removes the literal `$rltype` from `/etc/yum.repos.d/*.repo` in the composed rootfs, then fails the build if any remains. Because the variable is empty for stable, the resulting URL is the one dnf resolves. The timer is not masked or disabled.
+- Scope: upstream flavor only. The shared `Containerfile`, `image/base/Containerfile`, Rocky manifests and `security/vulnerability-exceptions.json` are unchanged, so the default Rocky image is unchanged.
+- Check: `scripts/check-countme-metalink.sh IMAGE` (or `--dir REPO_DIR`) fails if a countme metalink URL still contains `$` after rpm-ostree's substitution. Contract tests in `internal/kernelcontract/k8_countme_test.go` cover the failing and passing cases, an empty repo dir, and that only `Containerfile.upstream` drops `$rltype`.
+- Shared-fix recommendation (needs owner approval, not done): apply the same removal in the Rocky base build (`image/base/Containerfile`) or the shared OS `Containerfile`. Effect on Rocky: the default Rocky base and OS images would stop failing `rpm-ostree-countme.service` the same way; their repo files would differ from the `rocky-repos` package (as the upstream ones now do, `rpm -qV` shows size and checksum changes), and a later `rocky-repos` update could restore `$rltype`. dnf behaviour would not change because the variable is empty.
+
+### New images
+
+- Upstream base: `localhost/artisan/rocky-bootc-upstream@sha256:03573f2d96bc1969d299c73c58fee3ae9a1c5ed347175f97e65822f5b6656385`, `verify-base` passed, countme check passed.
+- Upstream OS image: `localhost/artisan/os-upstream@sha256:3576a6d494bb5234004976fd948eab4e3771f82a5216dc4f59c2277a4aa81c55` (`0.2.0-upstream-k7.3.11-candidate`), countme check passed: extras, baseos and appstream resolve to `...-10.3&countme=1`.
+- Build note: `make rpm` runs the RPM `%check` (`go test ./...`) inside the Rocky builder container, which has no `jq` or `podman`, so it failed there. The same path was used for the previous candidate: `artisan-os` was rebuilt with `rpmbuild --nocheck` from the staged sources, and the host `go test` was run separately. `OUT=/var/tmp/artisan-kernel-7.3.11/out/upstream-7.3.11-k8-countme`, `PUSH=0`.
+- The previous candidate `sha256:5c1489f0...` is still in local storage, untagged.
+
+### Booted guest countme check
+
+- `make test-kernel-boot` equivalent `tests/kvm/kernel-boot.sh`, UEFI, new image: `DONE failures=0`.
+- Booted again from the kept overlay: kernel `7.3.11-artisan.1.x86_64`, SELinux Enforcing, booted digest `sha256:3576a6d4...`. `systemctl start rpm-ostree-countme.service` exited 0. Journal: requests to `https://mirrors.rockylinux.org/metalink?arch=x86_64&repo=extras-10.3&countme=1`, `...repo=BaseOS-10.3&countme=1` and `...repo=AppStream-10.3&countme=1`, then `Successful requests: 3/3`. No failed units, 0 AVC denials. Disk images deleted afterwards.
+- An earlier guest attempt tried `runuser -u rpm-ostree`, which failed because that user does not exist (the service uses `DynamicUser=yes`); the service start above is the valid check.
+
+### Soak rerun
+
+- `make test-kernel-soak` as systemd unit `artisan-k8-soak2.service`, `LAB=/var/tmp/artisan-kernel-7.3.11/k8-soak2`, new image, `SOAK_SECONDS=3600`. The harness now also samples `etcdctl endpoint health --cluster` and the worker's Hive Ready state at every sample, and checks both at the end.
+- Bring-up 10:37-10:48 SAST: grow.sh exit 0, 68 PASS, 0 FAIL. Timed soak 10:48:43-11:48:50 SAST (3,607 s). Finished 11:48:56 SAST, exit 0.
+- Result: **`DONE failures=0 churn_ok=230 churn_fail=0`. Passed.**
+
+| Criterion | Result |
+| --- | --- |
+| Cluster bring-up | Passed: exit 0, 68 PASS, 0 FAIL |
+| etcd three voters, 13 samples | Passed (no failure recorded) |
+| etcd endpoint health, 3 healthy, 13 samples | Passed (no failure recorded); final check PASS |
+| Hive Ready on gr-cp-1, gr-cp-2, gr-cp-3 and gr-worker-1, 13 samples | Passed (no failure recorded); worker final check PASS |
+| SELinux enforcing, 0 AVC, all nodes, all samples | Passed (max AVC in samples 0) |
+| 0 kernel oops/WARN, taint 0 | Passed (max in samples 0) |
+| 0 failed units | Passed (max in samples 0; all four final checks PASS) |
+| Container churn | Passed: 230 successful, 0 failures |
+| Memory and FD trend | Passed by the harness rule |
+
+| Node | Memory MiB first -> last (delta) | Memory slope MiB/h | podraft RSS KiB first -> last (delta) | RSS slope KiB/h | Open FDs first -> last (delta) | FD slope per h |
+| --- | --- | --- | --- | --- | --- | --- |
+| gr-cp-1 | 537 -> 528 (-9) | +6.69 | 45884 -> 47356 (+1472) | +598.19 | 424 -> 424 (+0) | +0.00 |
+| gr-cp-2 | 507 -> 518 (+11) | +20.37 | 48572 -> 49316 (+744) | +622.69 | 430 -> 430 (+0) | +0.00 |
+| gr-cp-3 | 485 -> 515 (+30) | +27.87 | 46328 -> 46092 (-236) | -144.22 | 423 -> 423 (+0) | +3.60 |
+| gr-worker-1 | 514 -> 508 (-6) | +7.51 | 53380 -> 55584 (+2204) | +909.19 | 501 -> 509 (+8) | +7.69 |
+
+The spread between the lowest and highest memory sample on any node was at most 54 MiB (gr-cp-3, 485 to 539 MiB). podraft RSS on the worker rose from 53380 to 55492 KiB in the first 313 s and then stayed between 55492 and 55584 KiB; gr-cp-1 rose early and levelled near 47 MiB; gr-cp-2 rose slowly by 744 KiB; gr-cp-3 fell slightly. The harness leak rule covers memory and FDs, not RSS.
+
+Artifacts: 0 disk images remain under `k8-soak2/`. Base disk SHA-256 `05f7222c9ee8c8dc7d4691709cdadebdaf2706dc7906859f6f5f326f12320218`. `results.txt` `541c8171905bdd57d46846ccaca2a94f880b13a954d55f69172a9dbcdeb14e62`, `samples.csv` `9795a8f473daf556995f7bd699a4a418323f91b54ac78cfd4fa5acbae56455d7`, `trend.txt` `f7ad4d05236b8e7c84494392958c457948585ac201d6a40745fe4f89362673ef`, `trend.json` `3f8eb772752138611973daa06a4fd94e69cc21dfc23356a565970e08692e148c`, `grow/results.txt` `d48d73e41411ed86d577d53a335b2b67d53fa82beb1e1e29226d85e348e0c610`.
 
 ## K8b: hardware gates (blocked)
 
@@ -151,7 +215,7 @@ Adds an experimental upstream kernel flavor (`KERNEL_FLAVOR=upstream`) alongside
 **Testing**
 
 - WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.
-- K5, K6 and K7 passed in the lab. K8a soak failed: `DONE failures=5`, one failed unit (`rpm-ostree-countme.service` on `gr-cp-2`, Rocky mirror HTTP 404).
+- K5, K6 and K7 passed in the lab. K8a soak first failed: `DONE failures=5`, one failed unit (`rpm-ostree-countme.service` on `gr-cp-2`, Rocky mirror HTTP 404 caused by a literal `$rltype`). After the upstream-only fix, the rerun passed: `DONE failures=0`.
 - `make lint`, `go vet ./...` and `go test -race -cover ./...` passed. Default Rocky `verify-base` passed with the pinned local Rocky base (signature not verified, `BASE_SIGNING_KEY` unset).
 
 **Not covered / blocked**

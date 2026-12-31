@@ -111,7 +111,7 @@ fi
 
 SSH_BASE=2310
 API_BASE=17490
-CP_NODES=(1 2 3)
+READY_NODES=(1 2 3 4)
 CP_NAMES=("" gr-cp-1 gr-cp-2 gr-cp-3 gr-worker-1)
 etcd_tls='--cacert /etc/artisan/pki/cluster-ca.crt --cert /etc/artisan/pki/node.crt --key /etc/artisan/pki/node.key'
 
@@ -134,6 +134,10 @@ hive_api() {
   return 1
 }
 
+etcd_health() {
+  gn 1 "sudo etcdctl $etcd_tls --command-timeout=30s --endpoints https://127.0.0.1:2379 endpoint health --cluster 2>/dev/null"
+}
+
 etcd_voters() {
   gn 1 "sudo etcdctl $etcd_tls --command-timeout=30s --endpoints https://127.0.0.1:2379 member list -w json 2>/dev/null" |
     jq -r '[.members[] | "\(.name // "unstarted"):\(if .isLearner then "learner" else "voter" end)"] | sort | join(" ")'
@@ -151,7 +155,13 @@ sample_cluster() {
     note "FAIL t=${elapsed}s etcd voters: $voters"
     fails=$((fails + 1))
   fi
-  for n in "${CP_NODES[@]}"; do
+  health="$(etcd_health)"
+  healthy_n="$(grep -c 'is healthy' <<<"$health")"
+  if [[ "$healthy_n" != 3 ]] || grep -q 'is unhealthy' <<<"$health"; then
+    note "FAIL t=${elapsed}s etcd endpoint health: $(tr '\n' ' ' <<<"$health" | cut -c1-300)"
+    fails=$((fails + 1))
+  fi
+  for n in "${READY_NODES[@]}"; do
     name="${CP_NAMES[$n]}"
     st="$(hive_api GET "/nodes/$name" | jq -r '"\(.status) \(.unschedulable)"' 2>/dev/null)"
     if [[ "$st" != "Ready false" ]]; then
@@ -226,6 +236,8 @@ for n in 1 2 3 4; do
   check "$name 0 failed units after soak" "$(gn "$n" 'systemctl --failed --no-legend --plain | wc -l')" '^0$'
 done
 check "etcd keeps three voters after soak" "$(etcd_voters)" '^gr-cp-1:voter gr-cp-2:voter gr-cp-3:voter$'
+check "etcd endpoints healthy after soak" "$(etcd_health | grep -c 'is healthy')" '^3$'
+check "worker Ready after soak" "$(hive_api GET /nodes/gr-worker-1 | jq -r '"\(.status) \(.unschedulable)"')" '^Ready false$'
 check "container churn completed with 0 failures" "$churn_ok $churn_fail" '^[1-9][0-9]* 0$'
 
 # Trend & monotonic leak analysis

@@ -771,29 +771,29 @@ Same VM sizing for both images: `-enable-kvm -cpu host -m 4096 -smp 4`, virtio-b
 
 #### Review of the 17 High kernel CVEs on `linux-kernel` 7.3.11 (2026-12-31, SAST)
 
-Machine-readable record: `security/kernel-cve-review-upstream.json`. Reviewed against NVD/CVE.org, Red Hat Security Data API, Debian Security Tracker, Ubuntu CVE Tracker, the K1 config (`kernel/configs/x86_64.config`, SHA-256 `5bd9c2e3...`), and the Linux 7.3.11 source tree. **Zero exceptions were added to `security/vulnerability-exceptions-upstream.json`** (owner approval required before adding any exception).
+Machine-readable record: `security/kernel-cve-review-upstream.json`. Reviewed against NVD/CVE.org, Red Hat Security Data API, Debian Security Tracker, Ubuntu CVE Tracker, the K1 config (`kernel/configs/x86_64.config`, SHA-256 `5bd9c2e3...`), and the Linux 7.3.11 source tree. At review time no exceptions were added, pending owner approval. After the owner approved them on 2026-12-31, the 15 `not-affected` CVEs were added to `security/vulnerability-exceptions-upstream.json` in commit `27b8b33`; `CVE-2018-14625` and `CVE-2021-3864` were not added (see the rerun below).
 
 All 17 matched 7.3.11 because NVD has unbounded CPE version ranges (16 with `none`, 1 with `> 5.2`). None is confirmed affected on 7.3.11 with the K1 config:
 
-| CVE | Verdict | Fix version / commit | K1 config & 7.3.11 relevance | Exception candidate |
+| CVE | Verdict | Fix version / commit | K1 config & 7.3.11 relevance | Exception status |
 | --- | --- | --- | --- | --- |
-| CVE-2016-3699 | Fixed upstream (stale NVD range) | pre-4.6 (`a4a5ed28`; Lockdown LSM) | `CONFIG_SECURITY_LOCKDOWN_LSM=y`; Secure Boot not tested | not-affected |
-| CVE-2017-6264 | Not applicable | N/A (NVIDIA Android Tegra) | `gm20b_clk_throt_set_cdev_state` absent from 7.3.11 | not-affected |
-| CVE-2018-10902 | Fixed upstream (stale NVD range) | 4.18-rc6 (`39675f7a`) | `CONFIG_SND_RAWMIDI=m` built; fixed in 4.18 | not-affected |
-| CVE-2018-14625 | Fixed upstream (commit unconfirmed) | 4.19/4.20 era (NVD 429, Ubuntu 504) | `CONFIG_VSOCKETS=m`, `CONFIG_VIRTIO_VSOCKETS=m` | confirm commit first |
-| CVE-2019-14899 | Disputed / mitigated | No kernel fix (VPN side channel) | Mitigated by `90-artisan.conf` (`rp_filter = 1`) | not-affected (mitigated) |
-| CVE-2020-16119 | Fixed upstream + not applicable | 5.x (`d9ea761f`); `net/dccp` removed | `CONFIG_IP_DCCP` absent; `net/dccp` absent in 7.3.11 | not-affected |
-| CVE-2020-1749 | Fixed upstream (stale NVD range) | 5.6 (`6c8991f4`) | `CONFIG_VXLAN=m`, `CONFIG_GENEVE=m`, `CONFIG_XFRM=y` | not-affected |
-| CVE-2021-20194 | Not applicable (config-gated) | Requires `HARDENED_USERCOPY` unset | `CONFIG_HARDENED_USERCOPY=y`, `_DEFAULT_ON=y` | not-affected |
-| CVE-2021-3864 | Unknown / no upstream fix | None merged (RH Moderate) | Core cred/dumpable; mitigated by default `core_pattern` | accepted-risk only / keep open |
-| CVE-2022-0400 | Not applicable + disputed | Disputed non-issue (Debian) | `CONFIG_SMC` absent (`net/smc` not built) | not-affected |
-| CVE-2022-1247 | Not applicable | N/A (`net/rose` removed in 7.3.11) | `CONFIG_ROSE` absent; `net/rose` absent in 7.3.11 | not-affected |
-| CVE-2022-3636 | Fixed upstream + not applicable | Pre-release net-next (`17a5f6a7`) | `CONFIG_NET_MEDIATEK_SOC` absent | not-affected |
-| CVE-2023-3640 | Fixed upstream (stale NVD range) | 6.2+ (CVE-2023-0597 CEA rand) | `CONFIG_RANDOMIZE_BASE=y`; `init_cea_offsets()` in 7.3.11 | not-affected |
-| CVE-2023-39179 | Fixed upstream + not applicable | 6.5-rc4 (`e202a1e8`) | `# CONFIG_SMB_SERVER is not set` (`ksmbd` not built) | not-affected |
-| CVE-2023-39180 | Fixed upstream + not applicable | 6.5-rc4 (`e202a1e8`) | `# CONFIG_SMB_SERVER is not set` (`ksmbd` not built) | not-affected |
-| CVE-2023-6535 | Fixed upstream (stale NVD range) | 6.8-rc1 (`efa56305`, `0849a544`, `9a1abc24`) | `CONFIG_NVME_TCP=m` built; fixed in 6.8 | not-affected |
-| CVE-2023-6610 | Fixed upstream + not applicable | 6.7+ (`567320c4`) | `CONFIG_CIFS=m`, `# CONFIG_CIFS_DEBUG2 is not set` | not-affected |
+| CVE-2016-3699 | Fixed upstream (stale NVD range) | pre-4.6 (`a4a5ed28`; Lockdown LSM) | `CONFIG_SECURITY_LOCKDOWN_LSM=y`; Secure Boot not tested | added as not-affected exception (27b8b33) |
+| CVE-2017-6264 | Not applicable | N/A (NVIDIA Android Tegra) | `gm20b_clk_throt_set_cdev_state` absent from 7.3.11 | added as not-affected exception (27b8b33) |
+| CVE-2018-10902 | Fixed upstream (stale NVD range) | 4.18-rc6 (`39675f7a`) | `CONFIG_SND_RAWMIDI=m` built; fixed in 4.18 | added as not-affected exception (27b8b33) |
+| CVE-2018-14625 | Fixed upstream (commit unconfirmed) | 4.19/4.20 era (NVD 429, Ubuntu 504) | `CONFIG_VSOCKETS=m`, `CONFIG_VIRTIO_VSOCKETS=m` | not added (confirm commit first) |
+| CVE-2019-14899 | Disputed / mitigated | No kernel fix (VPN side channel) | Mitigated by `90-artisan.conf` (`rp_filter = 1`) | added as not-affected (mitigated) exception (27b8b33) |
+| CVE-2020-16119 | Fixed upstream + not applicable | 5.x (`d9ea761f`); `net/dccp` removed | `CONFIG_IP_DCCP` absent; `net/dccp` absent in 7.3.11 | added as not-affected exception (27b8b33) |
+| CVE-2020-1749 | Fixed upstream (stale NVD range) | 5.6 (`6c8991f4`) | `CONFIG_VXLAN=m`, `CONFIG_GENEVE=m`, `CONFIG_XFRM=y` | added as not-affected exception (27b8b33) |
+| CVE-2021-20194 | Not applicable (config-gated) | Requires `HARDENED_USERCOPY` unset | `CONFIG_HARDENED_USERCOPY=y`, `_DEFAULT_ON=y` | added as not-affected exception (27b8b33) |
+| CVE-2021-3864 | Unknown / no upstream fix | None merged (RH Moderate) | Core cred/dumpable; mitigated by default `core_pattern` | not added (accepted-risk only / keep open) |
+| CVE-2022-0400 | Not applicable + disputed | Disputed non-issue (Debian) | `CONFIG_SMC` absent (`net/smc` not built) | added as not-affected exception (27b8b33) |
+| CVE-2022-1247 | Not applicable | N/A (`net/rose` removed in 7.3.11) | `CONFIG_ROSE` absent; `net/rose` absent in 7.3.11 | added as not-affected exception (27b8b33) |
+| CVE-2022-3636 | Fixed upstream + not applicable | Pre-release net-next (`17a5f6a7`) | `CONFIG_NET_MEDIATEK_SOC` absent | added as not-affected exception (27b8b33) |
+| CVE-2023-3640 | Fixed upstream (stale NVD range) | 6.2+ (CVE-2023-0597 CEA rand) | `CONFIG_RANDOMIZE_BASE=y`; `init_cea_offsets()` in 7.3.11 | added as not-affected exception (27b8b33) |
+| CVE-2023-39179 | Fixed upstream + not applicable | 6.5-rc4 (`e202a1e8`) | `# CONFIG_SMB_SERVER is not set` (`ksmbd` not built) | added as not-affected exception (27b8b33) |
+| CVE-2023-39180 | Fixed upstream + not applicable | 6.5-rc4 (`e202a1e8`) | `# CONFIG_SMB_SERVER is not set` (`ksmbd` not built) | added as not-affected exception (27b8b33) |
+| CVE-2023-6535 | Fixed upstream (stale NVD range) | 6.8-rc1 (`efa56305`, `0849a544`, `9a1abc24`) | `CONFIG_NVME_TCP=m` built; fixed in 6.8 | added as not-affected exception (27b8b33) |
+| CVE-2023-6610 | Fixed upstream + not applicable | 6.7+ (`567320c4`) | `CONFIG_CIFS=m`, `# CONFIG_CIFS_DEBUG2 is not set` | added as not-affected exception (27b8b33) |
 
 #### Owner-approved upstream kernel exceptions and vulngate rerun (2026-12-31, SAST)
 
@@ -805,7 +805,7 @@ Owner approved adding the 15 `not-affected` CVEs to `security/vulnerability-exce
 
 ## K8 - Soak, hardware validation and promotion decision
 
-Status: **K8a Failed** (soak), **K8b Blocked** (hardware), **K8c owner decision** (nothing promoted). Nothing pushed, merged, tagged, published or promoted, and no MR opened.
+Status: **K8a Passed on rerun** (first soak failed on rpm-ostree-countme; rerun after the upstream-only fix passed), **K8b Blocked** (hardware), **K8c owner decision** (nothing promoted). Nothing pushed, merged, tagged, published or promoted, and no MR opened.
 
 Owner approved the K8 criteria on 2026-12-31 at 07:37 SAST (Africa/Johannesburg, UTC+2): K8a `make test-kernel-soak` with a 1-hour soak, K8b record hardware gates as blocked, K8c promotion stays with the owner. Decision memo and MR description draft: `docs/tracking/artisan-kernel-k8-decision.md`. **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.**
 
@@ -823,6 +823,20 @@ Owner approved the K8 criteria on 2026-12-31 at 07:37 SAST (Africa/Johannesburg,
 - Base disk SHA-256 `77e2f7ce5db48799824b233d3fcc1e696928f423bec0224dad28c9464c9a7bba`; `results.txt` `01b71429ce5d8dfd262f3e50cbaafe5e9a41a7716dfeaaf42bb15c7146794e2b`; `samples.csv` `9eabde1838987d0554ff83c07e4b731cccb0a8fea62414fd1ef1d82cc16ea91e`. 0 disk images remain.
 
 - Host checks (2026-12-31): `make lint` passed, `go vet ./...` passed, `go test -race -cover ./...` passed (`internal/kernelcontract` ok; new code is shell and contract tests), default Rocky `verify-base` passed (`localhost/artisan/rocky-bootc@sha256:07763d627c731043345e57975e6c0a1debcd2190dd679f2a3320917f2bd620c6`, signature not verified because `BASE_SIGNING_KEY` is unset). Plain `make verify-base` stops because `manifests/base.env` leaves `BASE_IMAGE` unpinned by design.
+
+### K8a rerun after the rpm-ostree countme fix (2026-12-31, SAST)
+
+Owner approved at 09:32 SAST: fix the rpm-ostree countme config in the image and rerun the 1-hour soak. **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.**
+
+- Root cause: `/etc/dnf/vars/rltype` is present in the upstream and default Rocky images, owned by `rocky-repos-10.3-1.1.el10`, 1 byte (newline), matching the RPM digest. rpm-ostree 2026.3 countme (`rust/src/countme/repo.rs`) replaces only `$releasever` and `$basearch` and never reads `/etc/dnf/vars`, so `$rltype` stayed literal and the Rocky metalink returned 404.
+- Fix (upstream only): `image/base/Containerfile.upstream` removes `$rltype` from the Rocky repo files in the composed rootfs. Timer not masked. Default Rocky path unchanged.
+- Check: `scripts/check-countme-metalink.sh`; contract tests `internal/kernelcontract/k8_countme_test.go`. Before the fix all four images (upstream OS/base, Rocky OS/base) reported UNRESOLVED for extras, baseos, appstream.
+- New upstream base `localhost/artisan/rocky-bootc-upstream@sha256:03573f2d96bc1969d299c73c58fee3ae9a1c5ed347175f97e65822f5b6656385`; new OS image `localhost/artisan/os-upstream@sha256:3576a6d494bb5234004976fd948eab4e3771f82a5216dc4f59c2277a4aa81c55`. Countme check passed on both.
+- Booted UEFI guest on the new image: `rpm-ostree-countme.service` exit 0, requests to `...repo=extras-10.3&countme=1`, `BaseOS-10.3`, `AppStream-10.3`, `Successful requests: 3/3`. Boot test `DONE failures=0`.
+- Soak rerun (`artisan-k8-soak2.service`, `LAB=/var/tmp/artisan-kernel-7.3.11/k8-soak2`), timed soak 10:48:43-11:48:50 SAST: **`DONE failures=0 churn_ok=230 churn_fail=0`, exit 0. Passed.** etcd voters, etcd endpoint health and Ready on all four nodes including the worker were checked at all 13 samples with no failure; SELinux enforcing, 0 AVC, 0 oops/WARN, taint 0, 0 failed units.
+- Trend first -> last (slope per hour): memory MiB gr-cp-1 537 -> 528 (+6.69/h), gr-cp-2 507 -> 518 (+20.37/h), gr-cp-3 485 -> 515 (+27.87/h), gr-worker-1 514 -> 508 (+7.51/h). podraft RSS KiB gr-cp-1 45884 -> 47356 (+598/h), gr-cp-2 48572 -> 49316 (+623/h), gr-cp-3 46328 -> 46092 (-144/h), gr-worker-1 53380 -> 55584 (+909/h). Open FDs gr-cp-1 424 -> 424, gr-cp-2 430 -> 430, gr-cp-3 423 -> 423, gr-worker-1 501 -> 509.
+- Shared-fix recommendation, needs owner approval: apply the same removal to the Rocky base or shared OS Containerfile. Not done; default Rocky images still have the defect.
+- 0 disk images remain under `k8-soak2/`.
 
 ### K8b - Hardware gates
 

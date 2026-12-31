@@ -23,6 +23,11 @@ RUN --mount=type=bind,from=kernel-rpms,target=/run/kernel-rpms \
     printf '[artisan-kernel-local]\nname=Artisan Local Upstream Kernel\nbaseurl=file:///run/kernel-rpms\nenabled=1\ngpgcheck=0\npriority=1\n' > /etc/yum.repos.d/artisan-kernel-local.repo; \
     /usr/libexec/bootc-base-imagectl build-rootfs --manifest=artisan-base-upstream /target-rootfs; \
     rm -f /etc/yum.repos.d/artisan-kernel-local.repo /target-rootfs/etc/yum.repos.d/artisan-kernel-local.repo
+# rpm-ostree countme replaces only $releasever and $basearch in metalink URLs
+# and never reads /etc/dnf/vars/rltype, so Rocky's $rltype (empty for stable)
+# stays literal and the metalink answers 404. Drop it in the upstream base only.
+RUN sed -i 's/\$rltype//g' /target-rootfs/etc/yum.repos.d/*.repo && \
+    ! grep -q '\$rltype' /target-rootfs/etc/yum.repos.d/*.repo
 
 FROM scratch
 ARG KERNEL_RELEASE
