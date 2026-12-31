@@ -1,0 +1,64 @@
+# Compose manifest of the experimental upstream-kernel Artisan OS base (ADR 0008, K3).
+# Keeps Rocky Linux 10.3 userspace, systemd, Podman, bootc, SELinux, and firmware,
+# but excludes Rocky's kernel packages and installs artisan-kernel-core + artisan-kernel-modules.
+metadata:
+  summary: Artisan OS experimental upstream-kernel bootable base (Rocky Linux 10 userspace + Linux 7.3.11).
+
+include:
+  - minimal-plus/manifest.yaml
+  - standard/generic-growfs.yaml
+
+packages:
+  - rocky-release
+  - rocky-repos
+  - cloud-utils-growpart
+  - chrony
+  - zstd
+  - artisan-kernel-core
+  - artisan-kernel-modules
+
+exclude-packages:
+  - kernel
+  - kernel-core
+  - kernel-modules
+  - kernel-modules-core
+  - kernel-modules-extra
+  - kernel-uki-virt
+  - kernel-uki-virt-addons
+  - plymouth
+
+postprocess:
+  # Root filesystem `bootc install` creates unless told otherwise.
+  - |
+    set -xeuo pipefail
+    mkdir -p /usr/lib/bootc/install
+    cat > /usr/lib/bootc/install/20-artisan.toml << EOF
+    [install]
+    root-fs-type = "xfs"
+    EOF
+  # Upstream enables this per distribution ID and does not list Rocky.
+  - |
+    set -xeuo pipefail
+    echo "enable bootloader-update.service" > /usr/lib/systemd/system-preset/85-artisan-bootloader-update.preset
+    systemctl preset bootloader-update.service
+  # Prevent DNF from pulling Rocky kernel packages back in during later layers.
+  - |
+    set -xeuo pipefail
+    mkdir -p /etc/dnf
+    if ! grep -qs "^exclude=.*kernel-core" /etc/dnf/dnf.conf 2>/dev/null; then
+      printf "\nexclude=kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra kernel-uki-virt*\n" >> /etc/dnf/dnf.conf
+    fi
+  # Enforce exactly one bootable kernel tree and run depmod. Do not run dracut
+  # here: rpm-ostree generates the non-hostonly initramfs itself after
+  # postprocess (after it migrates passwd/group to /usr/lib for nss-altfiles),
+  # and aborts with an assertion if it finds an initramfs already present under
+  # /usr/lib/modules/<kver>. The final image is checked for initramfs.img by
+  # scripts/verify-base.sh.
+  - |
+    set -xeuo pipefail
+    mods=(/usr/lib/modules/*)
+    test "${#mods[@]}" -eq 1
+    kver="$(basename "${mods[0]}")"
+    test -f "/usr/lib/modules/${kver}/vmlinuz"
+    depmod -a "${kver}"
+    test ! -e "/usr/lib/modules/${kver}/initramfs.img"

@@ -22,6 +22,10 @@ COPY --from=recipe /usr/share/doc/bootc-base-imagectl/manifests /usr/share/doc/b
 COPY --from=recipe /usr/libexec/bootc-base-imagectl /usr/libexec/bootc-base-imagectl
 COPY artisan-base.yaml /usr/share/doc/bootc-base-imagectl/manifests/artisan-base.yaml
 RUN /usr/libexec/bootc-base-imagectl build-rootfs --manifest=artisan-base /target-rootfs
+# rpm-ostree countme leaves Rocky's $rltype literal (see fix-countme-rltype.sh).
+# The same script is used by Containerfile.upstream.
+COPY fix-countme-rltype.sh /tmp/fix-countme-rltype.sh
+RUN bash /tmp/fix-countme-rltype.sh /target-rootfs && rm -f /tmp/fix-countme-rltype.sh
 
 FROM scratch
 COPY --from=builder /target-rootfs/ /

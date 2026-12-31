@@ -68,7 +68,11 @@ if grep -qs '^PLATFORM_ID="platform:el10"' /etc/os-release && command -v rpmbuil
 else
   require_tool podman
   require_pinned ROCKY_IMAGE
-  podman run --rm --security-opt=label=disable -v "$topdir:/rpmbuild" "$ROCKY_IMAGE" bash -ec '
+  net_args=()
+  if [[ -n "${PODMAN_NETWORK:-}" ]]; then
+    net_args=(--network="$PODMAN_NETWORK")
+  fi
+  podman run --rm "${net_args[@]}" --security-opt=label=disable -v "$topdir:/rpmbuild" "$ROCKY_IMAGE" bash -ec '
     dnf -y -q --setopt=install_weak_deps=False install rpm-build systemd-rpm-macros golang git-core
     for spec in /rpmbuild/SPECS/*.spec; do rpmbuild "$@" --define "_topdir /rpmbuild" -ba "$spec"; done' build "${defines[@]}"
 fi

@@ -1,0 +1,46 @@
+# Artisan OS experimental upstream-kernel bootable base (ADR 0008, K3).
+# Composes Rocky Linux 10.3 userspace with artisan-kernel-core and
+# artisan-kernel-modules from the local verified kernel-rpms build context.
+ARG ROCKY_IMAGE
+ARG RECIPE_IMAGE
+ARG KERNEL_RELEASE
+ARG KERNEL_SOURCE_SHA256
+ARG KERNEL_CONFIG_SHA256
+
+FROM ${RECIPE_IMAGE} AS recipe
+
+FROM ${ROCKY_IMAGE} AS builder
+RUN dnf -y --setopt=install_weak_deps=False install \
+      rpm-ostree ostree bootc python3 selinux-policy-targeted && dnf clean all
+COPY --from=recipe /usr/share/doc/bootc-base-imagectl/manifests /usr/share/doc/bootc-base-imagectl/manifests
+COPY --from=recipe /usr/libexec/bootc-base-imagectl /usr/libexec/bootc-base-imagectl
+COPY artisan-base-upstream.yaml /usr/share/doc/bootc-base-imagectl/manifests/artisan-base-upstream.yaml
+# The recipe's minimal/kernel.yaml requests Rocky's "kernel"; swap it for the Artisan kernel request.
+COPY upstream-kernel.yaml /usr/share/doc/bootc-base-imagectl/manifests/minimal/kernel.yaml
+RUN --mount=type=bind,from=kernel-rpms,target=/run/kernel-rpms \
+    set -eux; \
+    test -d /run/kernel-rpms/repodata; \
+    printf '[artisan-kernel-local]\nname=Artisan Local Upstream Kernel\nbaseurl=file:///run/kernel-rpms\nenabled=1\ngpgcheck=0\npriority=1\n' > /etc/yum.repos.d/artisan-kernel-local.repo; \
+    /usr/libexec/bootc-base-imagectl build-rootfs --manifest=artisan-base-upstream /target-rootfs; \
+    rm -f /etc/yum.repos.d/artisan-kernel-local.repo /target-rootfs/etc/yum.repos.d/artisan-kernel-local.repo
+# rpm-ostree countme leaves Rocky's $rltype literal (see fix-countme-rltype.sh).
+# The same script is used by the default Rocky Containerfile.
+COPY fix-countme-rltype.sh /tmp/fix-countme-rltype.sh
+RUN bash /tmp/fix-countme-rltype.sh /target-rootfs && rm -f /tmp/fix-countme-rltype.sh
+
+FROM scratch
+ARG KERNEL_RELEASE
+ARG KERNEL_SOURCE_SHA256
+ARG KERNEL_CONFIG_SHA256
+COPY --from=builder /target-rootfs/ /
+LABEL containers.bootc="1" \
+      ostree.bootable="1" \
+      org.opencontainers.image.title="Artisan OS base (Rocky Linux 10 + experimental upstream kernel)" \
+      org.opencontainers.image.vendor="DeveloperPrince" \
+      io.artisan.os.kernel-flavor="upstream" \
+      io.artisan.os.kernel-release="${KERNEL_RELEASE}" \
+      io.artisan.os.kernel-source-sha256="${KERNEL_SOURCE_SHA256}" \
+      io.artisan.os.kernel-config-sha256="${KERNEL_CONFIG_SHA256}"
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
+RUN bootc container lint

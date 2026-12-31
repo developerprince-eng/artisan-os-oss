@@ -19,8 +19,13 @@ fi
 
 # /boot may be mounted read-only. The unit has its own mount namespace, so
 # the read-write remount stays inside it, as bootupd does.
-if [[ ",$(findmnt -no OPTIONS --target "$grub")," == *,ro,* ]]; then
-  mount -o remount,rw "$(findmnt -no TARGET --target "$grub")"
+# /boot can sit under a systemd automount (seen on BIOS boots). findmnt then
+# lists the automount first, and it is rw, while the bind mount of /boot below
+# it is ro. The last line is the mount that holds /boot, so read that one;
+# otherwise the remount is skipped and the copy fails with EROFS.
+boot_mount() { findmnt -n -o "$1" --target "$grub" | tail -n 1; }
+if [[ ",$(boot_mount OPTIONS)," == *,ro,* ]]; then
+  mount -o remount,rw "$(boot_mount TARGET)"
 fi
 
 # Copy beside the old theme, then swap: GRUB never sees a half-written one.

@@ -18,22 +18,41 @@ import (
 )
 
 func main() {
-	root := flag.String("root", ".", "this repository")
-	out := flag.String("out", "build", "directory with vulnerabilities.json and kernel-modules.txt")
-	arch := flag.String("arch", "x86_64", "architecture of the image")
-	flag.Parse()
-	passed, err := run(*root, *out, *arch, time.Now().UTC(), os.Stdout)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(2)
-	}
-	if !passed {
-		os.Exit(1)
-	}
+	os.Exit(cli(os.Args[1:], os.Stdout, os.Stderr, time.Now().UTC()))
 }
 
-func run(root, out, arch string, now time.Time, w io.Writer) (bool, error) {
-	data, err := os.ReadFile(filepath.Join(root, "security", "vulnerability-exceptions.json"))
+// cli parses the command line and returns the exit code: 0 when the gate
+// passes, 1 when it fails, 2 on a usage or input error.
+func cli(args []string, stdout, stderr io.Writer, now time.Time) int {
+	fs := flag.NewFlagSet("artisan-vulngate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	root := fs.String("root", ".", "this repository")
+	out := fs.String("out", "build", "directory with vulnerabilities.json and kernel-modules.txt")
+	arch := fs.String("arch", "x86_64", "architecture of the image")
+	exceptions := fs.String("exceptions", "", "path to vulnerability exceptions JSON (defaults to <root>/security/vulnerability-exceptions.json)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	passed, err := run(*root, *out, *arch, *exceptions, now, stdout)
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 2
+	}
+	if !passed {
+		return 1
+	}
+	return 0
+}
+
+func resolveExceptionsPath(root, override string) string {
+	if strings.TrimSpace(override) != "" {
+		return override
+	}
+	return filepath.Join(root, "security", "vulnerability-exceptions.json")
+}
+
+func run(root, out, arch, exceptionsPath string, now time.Time, w io.Writer) (bool, error) {
+	data, err := os.ReadFile(resolveExceptionsPath(root, exceptionsPath))
 	if err != nil {
 		return false, err
 	}

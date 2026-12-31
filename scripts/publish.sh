@@ -14,6 +14,9 @@
 # GitHub: GHCR_USER and GHCR_TOKEN (scope write:packages), or a `skopeo login
 #   ghcr.io` made before; GHCR_REPOSITORY and GHCR_SOURCE say where.
 source "$(dirname "$0")/lib.sh"
+if [[ "$KERNEL_FLAVOR" == "upstream" ]]; then
+  die "experimental upstream kernel flavor cannot be published to GitLab Packages or GitHub Packages (ADR 0008)"
+fi
 require_tool jq
 require_tool curl
 [[ "$OS_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "VERSION is not X.Y.Z: $OS_VERSION"

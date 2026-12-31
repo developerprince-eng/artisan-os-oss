@@ -1,0 +1,3 @@
+# Artisan OS experimental upstream kernel patch series (Linux 7.3.11)
+# Upstream 7.3.11 starts unmodified. Add one patch filename per line (applied in order)
+# with a comment referencing the upstream commit or CVE justification.
