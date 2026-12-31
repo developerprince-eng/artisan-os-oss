@@ -2,8 +2,6 @@
 # Compose the bootable OCI candidate from pinned inputs and push it by digest.
 source "$(dirname "$0")/lib.sh"
 require_pinned BASE_IMAGE
-require_tool podman
-[[ -d "$OUT/rpms" ]] && compgen -G "$OUT/rpms/*.rpm" >/dev/null || die "no RPMs in $OUT/rpms (run make rpm)"
 
 [[ "$OS_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || die "OS_VERSION=$OS_VERSION is not MAJOR.MINOR.PATCH; nodes compare it"
 # Public keys the image accepts later releases from (security/keys/README.md).
@@ -18,6 +16,9 @@ else
 fi
 if grep -rqs "PRIVATE KEY" "$keys"; then die "$keys holds a private key; only public keys go into an image"; fi
 if ! compgen -G "$keys/*.pub" >/dev/null; then log "WARNING: no release key in $keys; nodes running this image refuse every OS update"; fi
+
+require_tool podman
+[[ -d "$OUT/rpms" ]] && compgen -G "$OUT/rpms/*.rpm" >/dev/null || die "no RPMs in $OUT/rpms (run make rpm)"
 
 net_args=()
 if [[ -n "${PODMAN_NETWORK:-}" ]]; then

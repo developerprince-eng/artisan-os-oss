@@ -188,7 +188,8 @@ func TestPromoteRefusesUpstreamToCanaryStableAndProdKeysK4(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			outDir := t.TempDir()
 			meta := writeMeta(t, outDir, tc.repo, tc.metaFlv)
-			env := append([]string{"KERNEL_FLAVOR=" + tc.flavor, "OUT=" + outDir}, tc.env...)
+			env := append([]string{"KERNEL_FLAVOR=" + tc.flavor, "OUT=" + outDir}, withStubTools(t, "jq", "skopeo")...)
+			env = append(env, tc.env...)
 			out, err := runBashScript(t, script, env, tc.channel, meta)
 			if err == nil {
 				t.Fatalf("expected failure, got success: %s", out)
@@ -206,7 +207,7 @@ func TestSbomScanSignIsolationK4(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("b", 64)
 
 	fakeBin := t.TempDir()
-	for _, tool := range []string{"cosign", "grype", "syft"} {
+	for _, tool := range []string{"cosign", "grype", "syft", "podman"} {
 		p := filepath.Join(fakeBin, tool)
 		if err := os.WriteFile(p, []byte("#!/usr/bin/env bash\nexit 0\n"), 0o755); err != nil {
 			t.Fatal(err)
@@ -284,12 +285,12 @@ func TestBuildImageRefusesProductionKeysForUpstreamK4(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rpmsDir, "dummy.rpm"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runBashScript(t, script, []string{
+	out, err := runBashScript(t, script, append([]string{
 		"KERNEL_FLAVOR=upstream",
 		"OUT=" + outDir,
 		"BASE_IMAGE=localhost/artisan/rocky-bootc-upstream@sha256:" + strings.Repeat("c", 64),
 		"RELEASE_KEYS_DIR=" + filepath.Join(root, "security", "keys"),
-	})
+	}, withStubTools(t, "podman")...))
 	if err == nil {
 		t.Fatalf("expected build-image.sh to refuse production keys for upstream, got: %s", out)
 	}

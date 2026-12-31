@@ -19,6 +19,15 @@ case "${1:-}" in
     sha256sum "$OUT/sbom.spdx.json" | awk '{print "sha256:"$1}' >"$OUT/sbom.digest"
     ;;
   scan)
+    # Refuse a wrong exceptions file before looking for tools, so the refusal
+    # does not depend on what the host has installed.
+    if [[ "$KERNEL_FLAVOR" == "upstream" ]]; then
+      exceptions_file="${VULN_EXCEPTIONS_FILE:-$ROOT/security/vulnerability-exceptions-upstream.json}"
+      [[ -f "$exceptions_file" ]] || die "upstream vulnerability exceptions file not found: $exceptions_file"
+      if [[ "$(realpath "$exceptions_file")" == "$(realpath "$ROOT/security/vulnerability-exceptions.json")" ]]; then
+        die "upstream flavor refuses Rocky vulnerability exceptions file ($ROOT/security/vulnerability-exceptions.json); evaluate upstream findings with their own evidence (ADR 0008)"
+      fi
+    fi
     require_tool grype
     require_tool go
     require_tool podman
@@ -26,11 +35,6 @@ case "${1:-}" in
     vulngate_args=(-root "$ROOT" -out "$OUT" -arch "$ARCH")
     scan_sbom="$OUT/sbom.syft.json"
     if [[ "$KERNEL_FLAVOR" == "upstream" ]]; then
-      exceptions_file="${VULN_EXCEPTIONS_FILE:-$ROOT/security/vulnerability-exceptions-upstream.json}"
-      [[ -f "$exceptions_file" ]] || die "upstream vulnerability exceptions file not found: $exceptions_file"
-      if [[ "$(realpath "$exceptions_file")" == "$(realpath "$ROOT/security/vulnerability-exceptions.json")" ]]; then
-        die "upstream flavor refuses Rocky vulnerability exceptions file ($ROOT/security/vulnerability-exceptions.json); evaluate upstream findings with their own evidence (ADR 0008)"
-      fi
       vulngate_args+=(-exceptions "$exceptions_file")
       # Remove only the artisan-kernel-core -> linux-kernel ownership overlap so
       # Grype matches the custom upstream kernel against NVD CPEs while keeping

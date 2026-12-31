@@ -39,15 +39,6 @@ MIN_FREE_GB="${MIN_FREE_GB:-30}"
 [[ "$KEEP_DISKS" == 0 || "$KEEP_DISKS" == 1 ]] || die "KEEP_DISKS must be 0 or 1 (got $KEEP_DISKS)"
 [[ "$MIN_FREE_GB" =~ ^[0-9]+$ ]] || die "MIN_FREE_GB must be a whole number of GiB (got $MIN_FREE_GB)"
 for fw in $FIRMWARE; do [[ "$fw" == uefi || "$fw" == bios ]] || die "unknown firmware: $fw"; done
-for t in podman qemu-system-x86_64 qemu-img ssh ssh-keygen sha256sum jq; do require_tool "$t"; done
-[[ "$(podman info --format '{{.Host.Security.Rootless}}')" == false ]] || die "disk installation needs rootful podman"
-[[ -w /dev/kvm ]] || die "/dev/kvm is not writable"
-[[ "$LAB" != /mnt/* ]] || die "LAB must be on a Linux filesystem, not $LAB"
-actual="$(podman image inspect --format '{{.Digest}}' "$IMAGE" 2>/dev/null)"
-[[ "$actual" == "$expected_digest" ]] || die "$IMAGE is not in local storage with that digest (found: ${actual:-none})"
-flavor_label="$(podman image inspect --format '{{index .Labels "io.artisan.os.kernel-flavor"}}' "$IMAGE" 2>/dev/null)"
-[[ "$flavor_label" == upstream ]] || die "$IMAGE is not labeled io.artisan.os.kernel-flavor=upstream (found: ${flavor_label:-none})"
-
 # Fail early when the filesystem that will hold LAB has too little free space.
 check_free_space() {
   local dir="$LAB" avail_kb
@@ -61,9 +52,18 @@ check_free_space() {
 
 check_free_space
 
+for t in podman qemu-system-x86_64 qemu-img ssh ssh-keygen sha256sum jq; do require_tool "$t"; done
+[[ "$(podman info --format '{{.Host.Security.Rootless}}')" == false ]] || die "disk installation needs rootful podman"
+[[ -w /dev/kvm ]] || die "/dev/kvm is not writable"
+[[ "$LAB" != /mnt/* ]] || die "LAB must be on a Linux filesystem, not $LAB"
+actual="$(podman image inspect --format '{{.Digest}}' "$IMAGE" 2>/dev/null)"
+[[ "$actual" == "$expected_digest" ]] || die "$IMAGE is not in local storage with that digest (found: ${actual:-none})"
+flavor_label="$(podman image inspect --format '{{index .Labels "io.artisan.os.kernel-flavor"}}' "$IMAGE" 2>/dev/null)"
+[[ "$flavor_label" == upstream ]] || die "$IMAGE is not labeled io.artisan.os.kernel-flavor=upstream (found: ${flavor_label:-none})"
+
 guest_pid() { # guest_pid FW
   local pid; pid="$(cat "$LAB/$1.pid" 2>/dev/null)" || return 1
-  [[ -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q "artisan-kernel-boot-$1" && echo "$pid"
+  [[ -r "/proc/$pid/cmdline" ]] && grep -q "artisan-kernel-boot-$1" < <(tr '\0' ' ' <"/proc/$pid/cmdline") && echo "$pid"
 }
 stop_guest() { # stop_guest FW
   local pid; pid="$(guest_pid "$1")" || return 0

@@ -81,7 +81,7 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$LAB/results.txt"; 
 stop_guest() {
   local pidfile="$1" pid
   pid="$(cat "$pidfile" 2>/dev/null)" || return 0
-  if [[ -r "/proc/$pid/cmdline" ]] && tr '\0' ' ' <"/proc/$pid/cmdline" | grep -q "artisan-kernel-bench-"; then
+  if [[ -r "/proc/$pid/cmdline" ]] && grep -q "artisan-kernel-bench-" < <(tr '\0' ' ' <"/proc/$pid/cmdline"); then
     kill "$pid" 2>/dev/null || true
     while kill -0 "$pid" 2>/dev/null; do sleep 1; done
   fi

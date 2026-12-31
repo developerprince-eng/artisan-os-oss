@@ -158,3 +158,46 @@ func TestKernelSpecAndIsolationK2Contract(t *testing.T) {
 		t.Errorf("scripts/build-kernel-rpms.sh must never touch $OUT/rpms")
 	}
 }
+
+// withStubTools returns env entries that put a stub for each named tool first
+// on PATH, so a script's tool-presence checks pass on hosts without those
+// tools (the CI go-test image has no jq, skopeo or podman). The stubs only
+// answer the calls a script makes before the refusal under test; any other
+// call fails, so a test cannot pass by accident further into the script.
+func withStubTools(t *testing.T, tools ...string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range tools {
+		body, ok := stubTools[tool]
+		if !ok {
+			t.Fatalf("no stub defined for %s", tool)
+		}
+		if err := os.WriteFile(filepath.Join(dir, tool), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return []string{"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH")}
+}
+
+var stubTools = map[string]string{
+	"podman": "#!/bin/sh\nexit 1\n",
+	"skopeo": "#!/bin/sh\nexit 1\n",
+	// Enough of jq for promote.sh to read release metadata before it refuses.
+	"jq": `#!/bin/sh
+filter=""
+file=""
+for a in "$@"; do
+  case "$a" in
+    -*) ;;
+    *) if [ -z "$filter" ]; then filter="$a"; else file="$a"; fi ;;
+  esac
+done
+[ -n "$file" ] || exit 2
+case "$filter" in
+  ".kernel_flavor // empty") key=kernel_flavor ;;
+  ".image") key=image ;;
+  *) echo "jq stub: unsupported filter $filter" >&2; exit 2 ;;
+esac
+sed -n "s/.*\"$key\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" "$file"
+`,
+}

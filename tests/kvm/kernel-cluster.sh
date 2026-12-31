@@ -56,8 +56,8 @@ if [[ -n "$ROLLOUT_DIGEST" ]]; then
   done
 fi
 
-for t in podman qemu-system-x86_64 qemu-img ssh sha256sum jq curl; do require_tool "$t"; done
 [[ "$LAB" != /mnt/* ]] || die "LAB must be on a Linux filesystem, not $LAB"
+for t in podman qemu-system-x86_64 qemu-img ssh sha256sum jq curl; do require_tool "$t"; done
 actual="$(podman image inspect --format '{{.Digest}}' "$IMAGE" 2>/dev/null)"
 [[ "$actual" == "$expected_digest" ]] || die "$IMAGE is not in local storage with that digest (found: ${actual:-none})"
 flavor_label="$(podman image inspect --format '{{index .Labels "io.artisan.os.kernel-flavor"}}' "$IMAGE" 2>/dev/null)"
