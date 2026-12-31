@@ -851,6 +851,34 @@ Owner approved at 11:57 SAST: "Yes, same fix in the Rocky base". This supersedes
 - The upstream image was not rebuilt after the script was factored out; the existing upstream OS image `sha256:3576a6d4...` still passes the countme check.
 - Host checks: `make lint`, `go vet ./...` and `go test -race -cover ./...` passed; `verify-base` passed on the new and previous default Rocky bases (signature not verified, `BASE_SIGNING_KEY` unset). 0 lab disk images remain.
 
+### Rocky guest taint 65536 and upstream rebuild with the shared script (2026-12-31, SAST)
+
+Owner asked at 13:00 SAST: "track down the taint and rebuild the upstream with the shared script". **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.**
+
+**Taint 65536 on the default Rocky guests**
+
+- Comparison, UEFI guests booted from installed disks (evidence under `/var/tmp/ape34/taint/`):
+
+| Guest | Image | Kernel | `/proc/sys/kernel/tainted` | Kernel log |
+| --- | --- | --- | --- | --- |
+| Previous default Rocky OS | `host18.example.internal/artisan/os@sha256:773fbe22ddb070c250387f4a030c0e885721a36662e45d297cc95b265d422522` | `6.12.0-264.29.1.el10_3.x86_64` (`kernel-core`) | 65536 | `TECH PREVIEW: fs-verity on ext4 may not be fully supported.` |
+| New default Rocky OS | `host18.example.internal/artisan/os@sha256:6b7d346c3979d66765e27685b8e5745dd0a2c26f73fced902bae933ce8cdf64f` | `6.12.0-264.29.1.el10_3.x86_64` (`kernel-core`) | 65536 | `TECH PREVIEW: fs-verity on ext4 may not be fully supported.` |
+| Upstream 7.3.11 OS | `localhost/artisan/os-upstream@sha256:3576a6d494bb5234004976fd948eab4e3771f82a5216dc4f59c2277a4aa81c55` | `7.3.11-artisan.1.x86_64` (`artisan-kernel-core`) | 0 | no matching line |
+
+  No loaded module had a `/sys/module/*/taint` value on any of the three guests. Both Rocky guests booted the same ostree kernel deployment (`49b41f77...`).
+- Cause: bit 16 is `TAINT_AUX` (upstream `include/linux/panic.h`; `Documentation/admin-guide/tainted-kernels.rst`: "16 _/X 65536 auxiliary taint, defined for and used by distros"). In the Rocky kernel source RPM `kernel-6.12.0-264.29.1.el10_3.src.rpm`, `kernel/rh_messages.c` `mark_tech_preview()` calls `add_taint(TAINT_AUX, LOCKDEP_STILL_OK)` and prints `TECH PREVIEW: %s may not be fully supported.`. `fs/ext4/super.c` calls `mark_tech_preview("fs-verity on ext4", NULL)` when the mounted ext4 has the verity feature, under `CONFIG_RHEL_DIFFERENCES` (set in `kernel-x86_64-rhel.config`). The install logs of both Rocky guests and of the earlier Rocky boot show `mkfs.ext4 ... -L root -O verity`, so the root filesystem carries that feature. The call passes `NULL` as the module, which matches the empty per-module taint.
+- Conclusion: an expected Rocky/RHEL Tech Preview flag that predates the countme fix. The previous default Rocky image shows the same value and the same log line. No fix proposed; nothing changed.
+
+**Upstream rebuild with the shared script**
+
+- Built from `32423f0` with `KERNEL_RPMS_DIR=/var/tmp/artisan-kernel-7.3.11/out/kernel-rpms`, `PUSH=0`, and the three Artisan RPMs of the earlier upstream countme build (same SHA-256 values). Kernel and RPMs unchanged, so no soak was rerun.
+- New upstream base: `localhost/artisan/rocky-bootc-upstream@sha256:0132d8db3cf054181af075a55a4f5f934992e1d514210ab60373342929fa0a8e`. The build log shows `fix-countme-rltype: ok` for extras, baseos and appstream. `verify-base` passed; countme check passed.
+- New upstream OS image: `localhost/artisan/os-upstream@sha256:436395aa51bf5c1c067d8361c5c8e16802c7d7b09ce9f5facb7fe1380effbeed` (`0.2.0-upstream-k7.3.11-candidate`), countme check passed. The previous `sha256:3576a6d4...` is still in local storage, untagged.
+- `tests/kvm/kernel-boot.sh` (UEFI and BIOS): exit 0, 34 PASS, `DONE failures=0`; kernel taint check passed on both.
+- Countme in guests booted from fresh overlays of that install: UEFI and BIOS, kernel `7.3.11-artisan.1.x86_64`, SELinux Enforcing, taint 0, booted digest matched, timer enabled. `systemctl start rpm-ostree-countme.service` exit 0, result success, `Successful requests: 3/3`, no `rltype` in the journal, 0 failed units, 0 AVC.
+- First countme attempt reused the overlays that `kernel-boot.sh` had already booted; the UEFI guest stalled in the initrd (`clocksource: Watchdog ... timed out`) and never became reachable over SSH. It was stopped and repeated from fresh overlays, which booted normally. Not investigated further.
+- Host checks: `make lint`, `go vet ./...` and `go test -race -cover ./...` passed; `verify-base` passed on the new default Rocky base and the new upstream base (signature not verified, `BASE_SIGNING_KEY` unset). 0 lab disk images remain.
+
 ### K8b - Hardware gates
 
 Blocked: Rocky 10 bare metal, GPU, ARM `aarch64`, and UEFI Secure Boot. None is available in the WSL QEMU/KVM lab.
