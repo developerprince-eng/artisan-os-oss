@@ -121,7 +121,7 @@ Disk images deleted by the cleanup; 0 disk images remain under `k8-soak/`. Insta
 
 - Vulnerability gate: 69 open High or Critical findings on the upstream image (67 userspace, 2 `linux-kernel`: `CVE-2018-14625`, `CVE-2021-3864`).
 - First K8a soak failed on the `rpm-ostree-countme.service` failure on `gr-cp-2`; the rerun on the fixed image passed.
-- The default Rocky images carry the same countme defect; a shared fix needs owner approval.
+- The default Rocky images carried the same countme defect. The owner approved the same fix for the Rocky base at 11:57 SAST; see the shared-scope section.
 
 
 ## K8a rerun after the rpm-ostree countme fix (2026-12-31, SAST)
@@ -185,6 +185,16 @@ Owner approved at 09:32 SAST: "Fix the rpm-ostree countme config in the image an
 The spread between the lowest and highest memory sample on any node was at most 54 MiB (gr-cp-3, 485 to 539 MiB). podraft RSS on the worker rose from 53380 to 55492 KiB in the first 313 s and then stayed between 55492 and 55584 KiB; gr-cp-1 rose early and levelled near 47 MiB; gr-cp-2 rose slowly by 744 KiB; gr-cp-3 fell slightly. The harness leak rule covers memory and FDs, not RSS.
 
 Artifacts: 0 disk images remain under `k8-soak2/`. Base disk SHA-256 `05f7222c9ee8c8dc7d4691709cdadebdaf2706dc7906859f6f5f326f12320218`. `results.txt` `541c8171905bdd57d46846ccaca2a94f880b13a954d55f69172a9dbcdeb14e62`, `samples.csv` `9795a8f473daf556995f7bd699a4a418323f91b54ac78cfd4fa5acbae56455d7`, `trend.txt` `f7ad4d05236b8e7c84494392958c457948585ac201d6a40745fe4f89362673ef`, `trend.json` `3f8eb772752138611973daa06a4fd94e69cc21dfc23356a565970e08692e148c`, `grow/results.txt` `d48d73e41411ed86d577d53a335b2b67d53fa82beb1e1e29226d85e348e0c610`.
+
+## Default Rocky countme fix, owner-approved shared scope (2026-12-31, SAST)
+
+Owner approved at 11:57 SAST: "Yes, same fix in the Rocky base". The countme fix is now shared by the default Rocky base and the upstream base. **WSL QEMU/KVM lab evidence, not a Rocky 10 host gate.**
+
+- `image/base/fix-countme-rltype.sh` holds the edit once. `image/base/Containerfile` and `image/base/Containerfile.upstream` both run it on the composed rootfs. It removes `$rltype` and fails the build if any countme metalink variable is still unresolved, which guards against a later `rocky-repos` update. The timer is not masked. Kernel path, signing, release tags and registry are unchanged.
+- Contract tests check both Containerfiles and the script; `TestDefaultRockyImagesResolveCountme` checks the default Rocky images named by `ARTISAN_ROCKY_BASE_IMAGE` and `ARTISAN_ROCKY_OS_IMAGE` and passed on the new images.
+- New default Rocky base `localhost/artisan/rocky-bootc@sha256:6adbcd3d7926237d3ecabb1a9b8e0adf6cc8157147a970e3cfebecb61fdcdae1`; new default Rocky OS image `host18.example.internal/artisan/os@sha256:6b7d346c3979d66765e27685b8e5745dd0a2c26f73fced902bae933ce8cdf64f` (local only, not pushed). Countme check passed on both.
+- UEFI and BIOS guests of the new default OS image: SELinux Enforcing, 0 AVC, `rpm-ostree-countme.service` exit 0, `Successful requests: 3/3`, no `$rltype` in the URLs, 0 failed units, `DONE failures=0`. Kernel taint read 65536 (bit 16) on both guests.
+- Effect on Rocky: repo files differ from the `rocky-repos` package (`rpm -qV` shows size and checksum changes). dnf behaviour is unchanged because the variable is empty.
 
 ## K8b: hardware gates (blocked)
 
