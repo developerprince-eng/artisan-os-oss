@@ -7,7 +7,7 @@ Name:           artisan-hive
 Version:        %{hive_version}^git%{hive_commit}
 Release:        1%{?dist}
 Summary:        Artisan Hive node daemon (podraft-daemon) and CLI (podraftctl)
-License:        Proprietary
+License:        Apache-2.0
 URL:            https://gitlab.developer.co.zw/developerprince/developerprince-podman-hive
 Source0:        artisan-hive-%{hive_commit}.tar.gz
 

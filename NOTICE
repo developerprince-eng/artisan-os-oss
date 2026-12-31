@@ -1,0 +1,13 @@
+DeveloperPrince
+Copyright 2026 DeveloperPrince
+
+This product is licensed under the Apache License, Version 2.0.
+
+Third-party components
+----------------------
+
+The GRUB boot theme includes DejaVu font files (rootfs/usr/share/artisan/grub-theme/*.pf2),
+derived from the DejaVu fonts, which are based on Bitstream Vera fonts.
+Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a trademark
+of Bitstream, Inc. DejaVu changes are in public domain.
+Licensed under the Bitstream Vera Fonts Copyright; see THIRD_PARTY_LICENSES/DejaVu-Bitstream-Vera.txt.

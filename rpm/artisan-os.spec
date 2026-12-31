@@ -7,7 +7,7 @@ Name:           artisan-os
 Version:        %{version}
 Release:        1%{?dist}
 Summary:        Artisan OS host components: bootstrap, host broker and OS agent
-License:        Proprietary
+License:        Apache-2.0
 URL:            https://gitlab.com/developerprince/artisan-os
 Source0:        %{name}-%{version}.tar.gz
 
