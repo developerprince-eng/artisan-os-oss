@@ -24,7 +24,7 @@ In progress, Passed, Failed, Blocked.
 | K4 | Security, provenance and CI isolation | K2, K3 | Passed | Partial: isolation tests, ShellCheck and zstd base lint passed; live upstream scan ran and the vulnerability gate FAILED (67 open High or Critical findings, none excused) |
 | K5 | Single-VM installation and boot | K3, K4 | Passed | Passed: UEFI and BIOS boots in disposable QEMU/KVM guests, all boot checks passed (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate); BIOS boot theme failure fixed afterwards, see the boot theme fix section |
 | K6 | Three-node Hive lifecycle and failure tests | K5 | Passed | Passed in the WSL QEMU/KVM lab, criteria 1-10 including the Hive OS rollout, negative signature tests and rollback, with a lab registry and lab-only key (WSL QEMU/KVM lab evidence, not a Rocky 10 host gate) |
-| K7 | Benchmarks and vulnerability delta | K5, K6 | Not started | Not started |
+| K7 | Benchmarks and vulnerability delta | K5, K6 | Blocked | Blocked: acceptance criteria are not defined in this tracker, ADR 0008, or the podman-hive checkout, and the original plan document is not available |
 | K8 | Soak, hardware validation and promotion decision | K6, K7 | Not started | Not started |
 
 K0's inventory and documentation are complete. The combined regression check
@@ -698,3 +698,18 @@ Installed base disk SHA-256 `0933f824bcb3523b7e9976824d74676568ec9556408b19e2e18
 Not covered: real Rocky 10 hosts, bare metal, Secure Boot, ARM and GPU.
 
 Host checks: `make lint`, `go vet ./...` and `go test -race -cover ./...` passed; default Rocky `verify-base` passed.
+
+## K7 - Benchmarks and vulnerability delta
+
+Status: **Blocked**, not implemented. K8 not started.
+
+Checked on 2026-12-31 (Africa/Johannesburg, UTC+2) on branch `feat/artisan-kernel-7.3.11` at `c4cbb6c`.
+
+- This tracker names K7 only as "Benchmarks and vulnerability delta" (depends on K5 and K6). It does not say which benchmarks, which baseline to compare against, what counts as the vulnerability delta, or what result passes.
+- ADR 0008 says to track each gate from K0 to K8 in this tracker, but defines no K7 criteria. It does require that Rocky kernel vulnerability exceptions do not carry over and that every upstream finding needs its own evidence.
+- The podman-hive checkout was searched read-only and has no K7 criteria.
+- The original plan document "Artisan OS - Linux 7.3.11 kernel adoption" is not in the repository or elsewhere on dev-workstation that was searched.
+- Open input from K4: grype reported 0 matches against the custom kernel packages, which is not evidence the kernel is free of vulnerabilities. Reviewing kernel vulnerability matching belongs to K7 once its criteria are known.
+- Requirement to unblock: the K7 acceptance criteria from the plan, or criteria approved by the owner.
+
+Cleanup on the same day: the lab registry container `artisan-k6-lab-registry` was stopped and removed; its data in `/var/tmp/artisan-kernel-7.3.11/lab-registry/` and the lab keys in `lab-keys/` were kept. `/var/tmp/artisan-kernel-7.3.11/theme-diag/` (32 files, 23,406,093,379 bytes apparent size, 3.5 GiB on disk) was deleted after its file list and SHA-256 hashes were recorded. Nothing else was deleted.
